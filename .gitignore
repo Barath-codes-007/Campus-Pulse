@@ -1,0 +1,13 @@
+node_modules/
+.next/
+.env
+.env.local
+.env.*.local
+.data/
+backups/*.enc
+backups/*.sql
+coverage/
+*.log
+.DS_Store
+Thumbs.db
+tsconfig.tsbuildinfo

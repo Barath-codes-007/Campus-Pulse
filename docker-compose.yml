@@ -1,0 +1,50 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: school_attendance
+      POSTGRES_USER: attendance_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-CHANGE_ME_DB_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attendance_admin -d school_attendance"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      USE_EMBEDDED_PG: "false"
+      NODE_ENV: production
+    ports:
+      - "127.0.0.1:3000:3000"
+
+  attendance-scheduler:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      USE_EMBEDDED_PG: "false"
+      NODE_ENV: production
+    command: >
+      sh -c "while true; do
+        npx tsx scripts/run-attendance-job.ts || echo 'Attendance close-out job failed';
+        sleep 300;
+      done"
+
+volumes:
+  pgdata:

@@ -1,0 +1,137 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-display: 'Fraunces', Georgia, serif;
+  --font-sans: 'IBM Plex Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Daylight Limestone */
+  --bg-canvas: 246 244 238;
+  --bg-surface: 253 252 249;
+  --bg-elevated: 255 255 253;
+  --bg-subtle: 235 231 222;
+
+  --fg-primary: 21 28 32;
+  --fg-secondary: 64 74 80;
+  --fg-muted: 90 100 106;
+
+  --border-subtle: 218 212 200;
+  --border-strong: 184 176 160;
+
+  --brand-primary: 19 52 51;
+  --brand-hover: 26 70 68;
+  --brand-soft: 223 234 231;
+
+  --accent-bronze: 158 112 58;
+  --accent-bronze-soft: 243 233 218;
+
+  --status-success: 15 118 85;
+  --status-warning: 148 80 8;
+  --status-danger: 174 44 52;
+  --status-info: 32 86 132;
+}
+
+.dark {
+  /* Twilight Courtyard */
+  --bg-canvas: 11 16 18;
+  --bg-surface: 18 25 28;
+  --bg-elevated: 24 34 38;
+  --bg-subtle: 30 42 47;
+
+  --fg-primary: 244 240 232;
+  --fg-secondary: 191 198 199;
+  --fg-muted: 146 158 162;
+
+  --border-subtle: 38 50 55;
+  --border-strong: 58 75 82;
+
+  --brand-primary: 214 176 122;
+  --brand-hover: 228 196 148;
+  --brand-soft: 34 49 47;
+
+  --accent-bronze: 214 176 122;
+  --accent-bronze-soft: 46 39 28;
+
+  --status-success: 58 196 146;
+  --status-warning: 235 170 68;
+  --status-danger: 238 106 112;
+  --status-info: 102 172 228;
+}
+
+* {
+  border-color: rgb(var(--border-subtle));
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  background-color: rgb(var(--bg-canvas));
+  color: rgb(var(--fg-primary));
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.55;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle honed-limestone grain overlay (non-interactive, compositor-friendly) */
+body::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  opacity: 0.024;
+  pointer-events: none;
+  z-index: 90;
+}
+
+.dark body::after {
+  opacity: 0.032;
+}
+
+.font-display {
+  font-family: var(--font-display);
+  font-optical-sizing: auto;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Architectural subtle scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: rgb(var(--bg-canvas));
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--border-strong));
+  border-radius: 999px;
+}
+
+/* Focus ring consistency for WCAG keyboard access */
+:focus-visible {
+  outline: 2px solid rgb(var(--accent-bronze));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
