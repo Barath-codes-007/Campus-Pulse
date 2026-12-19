@@ -17,8 +17,18 @@ import {
   ChevronLeft,
   ChevronRight,
   ShieldCheck,
+  Fingerprint,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/client-api';
+import {
+  formatWebAuthnError,
+  performPasskeyAuthentication,
+} from '@/lib/webauthn/client';
+import type {
+  AuthenticationResponseJSON,
+  PublicKeyCredentialRequestOptionsJSON,
+} from '@simplewebauthn/browser';
+import { DeviceVerificationModal } from '@/components/student/DeviceVerificationModal';
 import { LoginView } from '@/components/auth/LoginView';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -64,6 +74,18 @@ interface StudentDashboardData {
     verificationMethod: string;
     trustLevel: string;
     reason: string;
+  };
+  deviceVerification?: {
+    policy: {
+      enabled: boolean;
+      requireUserVerification: boolean;
+      enrollmentMode: 'OPTIONAL' | 'RECOMMENDED' | 'REQUIRED';
+      allowRecovery: boolean;
+      requireConsent: boolean;
+    };
+    activeCredentialCount: number;
+    recoveryApproved: boolean;
+    verificationRequiredForMark: boolean;
   };
   monthlySummary: {
     month: string;
@@ -118,6 +140,9 @@ export default function StudentPortalPage() {
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [leaveModalOpen, setLeaveModalOpen] = React.useState(false);
   const [pwModalOpen, setPwModalOpen] = React.useState(false);
+  const [deviceModalOpen, setDeviceModalOpen] = React.useState(false);
+  const [deviceModalTab, setDeviceModalTab] = React.useState<'devices' | 'recovery'>('devices');
+  const [verifyStep, setVerifyStep] = React.useState<string | null>(null);
 
   // Leave Form
   const [leaveStart, setLeaveStart] = React.useState('');
@@ -165,12 +190,55 @@ export default function StudentPortalPage() {
     if (submitting) return;
     setSubmitting(true);
     setServerError(null);
+    setVerifyStep('Verifying school network...');
     const idempKey =
       pendingIdempotencyKey ??
       `att-${data?.today.date ?? 'today'}-${Math.random().toString(36).slice(2)}-${Date.now()}`;
     setPendingIdempotencyKey(idempKey);
 
     try {
+      let webauthnAssertion: AuthenticationResponseJSON | undefined;
+
+      if (data?.deviceVerification?.verificationRequiredForMark) {
+        if (data.deviceVerification.activeCredentialCount === 0) {
+          setServerError(
+            'Your class requires device verification before check-in. Enroll a passkey or request an approved alternative below.'
+          );
+          setDeviceModalTab('devices');
+          setDeviceModalOpen(true);
+          return;
+        }
+
+        setVerifyStep('Preparing cryptographic challenge...');
+        const chRes = await apiFetch<{
+          ok: boolean;
+          code?: string;
+          message?: string;
+          options?: PublicKeyCredentialRequestOptionsJSON;
+        }>('/api/student/webauthn/authenticate', { method: 'POST' });
+
+        if (!chRes.ok || !chRes.data.options) {
+          setServerError(chRes.data.message ?? 'Could not initiate device verification.');
+          pushToast({
+            title: 'Verification required',
+            message: chRes.data.message ?? 'Unable to start device verification.',
+            tone: 'error',
+          });
+          return;
+        }
+
+        setVerifyStep('Confirm on your device...');
+        try {
+          webauthnAssertion = await performPasskeyAuthentication(chRes.data.options);
+        } catch (err) {
+          const msg = formatWebAuthnError(err);
+          setServerError(msg);
+          pushToast({ title: 'Device verification incomplete', message: msg, tone: 'error' });
+          return;
+        }
+      }
+
+      setVerifyStep('Recording attendance...');
       const res = await apiFetch<{
         ok: boolean;
         code: string;
@@ -178,7 +246,10 @@ export default function StudentPortalPage() {
       }>('/api/student/attendance', {
         method: 'POST',
         headers: { 'Idempotency-Key': idempKey },
-        body: JSON.stringify({ idempotencyKey: idempKey }),
+        body: JSON.stringify({
+          idempotencyKey: idempKey,
+          ...(webauthnAssertion ? { webauthnAssertion } : {}),
+        }),
       });
 
       if (!res.ok) {
@@ -200,6 +271,7 @@ export default function StudentPortalPage() {
         tone: 'error',
       });
     } finally {
+      setVerifyStep(null);
       setSubmitting(false);
     }
   };
@@ -429,6 +501,21 @@ export default function StudentPortalPage() {
                   <Button variant="secondary" size="sm" onClick={() => setPwModalOpen(true)}>
                     <KeyRound className="h-4 w-4" /> Change Password
                   </Button>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => {
+                      setDeviceModalTab('devices');
+                      setDeviceModalOpen(true);
+                    }}
+                  >
+                    <Fingerprint className="h-4 w-4" /> Device Verification
+                    {data.deviceVerification && data.deviceVerification.activeCredentialCount > 0 && (
+                      <span className="ml-1 rounded-full bg-status-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-status-success">
+                        {data.deviceVerification.activeCredentialCount}
+                      </span>
+                    )}
+                  </Button>
                 </div>
               </Card>
 
@@ -533,6 +620,50 @@ export default function StudentPortalPage() {
                     Window {data.today.schedule.openTime}&ndash;{data.today.schedule.closeTime}
                   </span>
                 </div>
+
+                {/* Device Verification (WebAuthn Passkey) Status */}
+                {data.deviceVerification && (
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-bg-canvas px-4 py-3 text-xs">
+                    <div className="flex items-center gap-2.5 text-fg-secondary">
+                      <Fingerprint className="h-4 w-4 shrink-0 text-accent-bronze" />
+                      <span>
+                        {data.deviceVerification.recoveryApproved
+                          ? 'Approved alternative verification exception active.'
+                          : data.deviceVerification.verificationRequiredForMark
+                            ? data.deviceVerification.activeCredentialCount > 0
+                              ? 'Device authentication (WebAuthn) will confirm your check-in.'
+                              : 'Enroll a platform passkey or request an approved alternative.'
+                            : data.deviceVerification.activeCredentialCount > 0
+                              ? `${data.deviceVerification.activeCredentialCount} device passkey enrolled.`
+                              : 'Optional: enroll a device passkey for stronger verification.'}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDeviceModalTab(
+                          data.deviceVerification?.verificationRequiredForMark &&
+                            data.deviceVerification.activeCredentialCount === 0
+                            ? 'devices'
+                            : 'recovery'
+                        );
+                        setDeviceModalOpen(true);
+                      }}
+                      className="font-mono text-[11px] font-medium uppercase tracking-wider text-accent-bronze hover:underline"
+                    >
+                      {data.deviceVerification.activeCredentialCount > 0
+                        ? 'Manage / Recovery'
+                        : 'Set up / Help'}
+                    </button>
+                  </div>
+                )}
+
+                {verifyStep && (
+                  <div className="flex items-center gap-2 rounded-lg border border-accent-bronze/40 bg-accent-bronze-soft/50 px-3.5 py-2 font-mono text-xs text-fg-primary">
+                    <RefreshCw className="h-3.5 w-3.5 animate-spin text-accent-bronze" />
+                    {verifyStep}
+                  </div>
+                )}
 
                 {/* Action State */}
                 {todayRecord ? (
@@ -837,6 +968,14 @@ export default function StudentPortalPage() {
           </Button>
         </form>
       </Modal>
+
+      {/* Device Verification (WebAuthn Passkeys & Recovery) Modal */}
+      <DeviceVerificationModal
+        open={deviceModalOpen}
+        onClose={() => setDeviceModalOpen(false)}
+        onUpdated={() => loadDashboard(month)}
+        initialTab={deviceModalTab}
+      />
 
       {/* Change Password Modal */}
       <Modal

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { requireApiAuth } from '@/lib/auth';
 import { markStudentAttendance } from '@/lib/attendance/service';
 import { handleApiError, parseJsonBody } from '@/lib/http';
@@ -18,7 +19,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const parsed = await parseJsonBody<{ idempotencyKey?: string }>(req, 16 * 1024);
+    const parsed = await parseJsonBody<{
+      idempotencyKey?: string;
+      webauthnAssertion?: AuthenticationResponseJSON;
+    }>(req, 64 * 1024);
     if (!parsed.ok) return parsed.response;
 
     const idempotencyKey =
@@ -30,12 +34,17 @@ export async function POST(req: NextRequest) {
     // Client IP is resolved strictly server-side; any IP in body is ignored
     const clientIp = resolveTrustedClientIp(req);
     const gatewayToken = req.headers.get('x-school-gateway-attestation');
+    const webauthnAssertion =
+      parsed.data.webauthnAssertion && typeof parsed.data.webauthnAssertion === 'object'
+        ? parsed.data.webauthnAssertion
+        : null;
 
     const result = await markStudentAttendance({
       userId: guard.user.id,
       clientIp,
       gatewayToken,
       idempotencyKey,
+      webauthnAssertion,
     });
 
     return NextResponse.json(result.body, { status: result.httpStatus });

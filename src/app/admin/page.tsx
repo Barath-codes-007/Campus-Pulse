@@ -47,7 +47,7 @@ const NAV_ITEMS = [
   { id: 'reports', label: 'Reports', group: 'Operations', icon: BarChart3, roles: ['SUPER_ADMIN', 'ADMIN', 'TEACHER'] },
   { id: 'leaves', label: 'Leave Requests', group: 'Operations', icon: CalendarClock, roles: ['SUPER_ADMIN', 'ADMIN', 'TEACHER'] },
   { id: 'networks', label: 'Campus Networks', group: 'Governance', icon: Wifi, roles: ['SUPER_ADMIN', 'ADMIN'] },
-  { id: 'security', label: 'Security & Audit', group: 'Governance', icon: ShieldCheck, roles: ['SUPER_ADMIN', 'ADMIN'] },
+  { id: 'security', label: 'Security & Auth', group: 'Governance', icon: ShieldCheck, roles: ['SUPER_ADMIN', 'ADMIN'] },
   { id: 'settings', label: 'System Settings', group: 'Governance', icon: Settings, roles: ['SUPER_ADMIN', 'ADMIN'] },
   { id: 'users', label: 'Users & Roles', group: 'Governance', icon: UserCog, roles: ['SUPER_ADMIN', 'ADMIN'] },
 ] as const;

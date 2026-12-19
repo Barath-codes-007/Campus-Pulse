@@ -8,6 +8,11 @@ import {
   getEffectiveScheduleForClass,
   getZonedNow,
 } from '@/lib/attendance/schedule';
+import {
+  hasActiveApprovedRecovery,
+  listStudentCredentials,
+  resolveEffectiveWebAuthnPolicy,
+} from '@/lib/webauthn/service';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,7 +57,7 @@ export async function GET(req: NextRequest) {
     const clientIp = resolveTrustedClientIp(req);
     const gatewayToken = req.headers.get('x-school-gateway-attestation');
 
-    const [networkStatus, holidayRes, todayRecordRes, monthRecordsRes, recentRecordsRes, statsRes, notificationsRes, holidaysMonthRes, leavesRes] =
+    const [networkStatus, holidayRes, todayRecordRes, monthRecordsRes, recentRecordsRes, statsRes, notificationsRes, holidaysMonthRes, leavesRes, webauthnPolicy, activeCreds, recoveryStatus] =
       await Promise.all([
         verifyAuthorizedNetwork({ clientIp, gatewayToken }),
         query<{ title: string; holiday_type: string }>(
@@ -64,9 +69,11 @@ export async function GET(req: NextRequest) {
           status: string;
           marked_at: string | Date | null;
           verification_method: string | null;
+          device_verification_method: string | null;
+          webauthn_uv_verified: boolean;
           source: string;
         }>(
-          'SELECT id, status, marked_at, verification_method, source FROM attendance_records WHERE student_id = $1 AND attendance_date = $2',
+          'SELECT id, status, marked_at, verification_method, device_verification_method, webauthn_uv_verified, source FROM attendance_records WHERE student_id = $1 AND attendance_date = $2',
           [student.student_id, zonedNow.dateStr]
         ),
         query<{
@@ -150,6 +157,9 @@ export async function GET(req: NextRequest) {
            LIMIT 10`,
           [student.student_id]
         ),
+        resolveEffectiveWebAuthnPolicy(student.class_id),
+        listStudentCredentials(guard.user.id, false),
+        hasActiveApprovedRecovery(student.student_id),
       ]);
 
     const holidayToday = holidayRes.rows[0] ?? null;
@@ -207,6 +217,15 @@ export async function GET(req: NextRequest) {
         verificationMethod: networkStatus.verificationMethod,
         trustLevel: networkStatus.trustLevel,
         reason: networkStatus.reason,
+      },
+      deviceVerification: {
+        policy: webauthnPolicy,
+        activeCredentialCount: activeCreds.length,
+        recoveryApproved: recoveryStatus.approved,
+        verificationRequiredForMark:
+          webauthnPolicy.enabled &&
+          !recoveryStatus.approved &&
+          (activeCreds.length > 0 || webauthnPolicy.enrollmentMode === 'REQUIRED'),
       },
       monthlySummary: {
         month: monthPrefix,

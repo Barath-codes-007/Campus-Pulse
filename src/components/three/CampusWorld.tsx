@@ -3,6 +3,10 @@
 import React from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { buildCampusSet } from './buildCampus';
 import {
   CAMPUS_CHAPTERS,
@@ -31,6 +35,7 @@ export interface CampusWorldProps {
   beaconState?: CampusBeaconState;
   moodOverride?: MoodId | null;
   freeOrbit?: boolean;
+  resetSignal?: number;
   onHotspotSelect?: (hotspotId: string | null) => void;
   onHotspotHover?: (hotspotId: string | null) => void;
   onTelemetry?: (t: CampusTelemetry) => void;
@@ -63,6 +68,53 @@ function hermite(t: number): number {
   return t * t * (3 - 2 * t);
 }
 
+/**
+ * Generates a lightweight studio/sky PMREM environment map for physically accurate
+ * reflections on bronze, glass, terrazzo, and reflecting pool water (zero CDN fetches).
+ */
+function buildMoodEnvMap(pmrem: THREE.PMREMGenerator, moodId: MoodId): THREE.WebGLRenderTarget {
+  const m = MOOD_PRESETS[moodId];
+  const envScene = new THREE.Scene();
+
+  const domeGeo = new THREE.SphereGeometry(20, 16, 12);
+  const domeMat = new THREE.MeshBasicMaterial({
+    color: m.skyHorizon,
+    side: THREE.BackSide,
+  });
+  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+
+  // Zenith cap
+  const topGeo = new THREE.SphereGeometry(19, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
+  const topMat = new THREE.MeshBasicMaterial({ color: m.skyTop, side: THREE.BackSide });
+  envScene.add(new THREE.Mesh(topGeo, topMat));
+
+  // Warm sun bounce disc
+  const sunGeo = new THREE.SphereGeometry(2.6, 12, 8);
+  const sunMat = new THREE.MeshBasicMaterial({ color: m.sunGlow });
+  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
+  sunMesh.position.set(...m.sunPos).normalize().multiplyScalar(14);
+  envScene.add(sunMesh);
+
+  // Ground bounce plane
+  const gndGeo = new THREE.CircleGeometry(18, 16);
+  const gndMat = new THREE.MeshBasicMaterial({ color: m.hemiGround, side: THREE.DoubleSide });
+  const gnd = new THREE.Mesh(gndGeo, gndMat);
+  gnd.rotation.x = Math.PI / 2;
+  gnd.position.y = -4;
+  envScene.add(gnd);
+
+  const rt = pmrem.fromScene(envScene, 0.035);
+  domeGeo.dispose();
+  domeMat.dispose();
+  topGeo.dispose();
+  topMat.dispose();
+  sunGeo.dispose();
+  sunMat.dispose();
+  gndGeo.dispose();
+  gndMat.dispose();
+  return rt;
+}
+
 const AUTH_PRESET = {
   pos: [17.0, 9.2, 20.5] as [number, number, number],
   target: [0.6, 2.8, -1.2] as [number, number, number],
@@ -81,6 +133,7 @@ export function CampusWorld({
   beaconState = 'verified',
   moodOverride = null,
   freeOrbit = false,
+  resetSignal = 0,
   onHotspotSelect,
   onHotspotHover,
   onTelemetry,
@@ -100,6 +153,7 @@ export function CampusWorld({
   const onHoverRef = React.useRef(onHotspotHover);
   const onTelemetryRef = React.useRef(onTelemetry);
   const renderOnceRef = React.useRef<(() => void) | null>(null);
+  const resetActionRef = React.useRef<(() => void) | null>(null);
 
   scrollRef.current = scrollProgress;
   chapterRef.current = chapter;
@@ -115,6 +169,10 @@ export function CampusWorld({
   }, [scrollProgress, chapter, beaconState, moodOverride]);
 
   React.useEffect(() => {
+    if (resetSignal > 0) resetActionRef.current?.();
+  }, [resetSignal]);
+
+  React.useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
     if (!container || !canvas) return;
@@ -126,7 +184,9 @@ export function CampusWorld({
 
     const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     const isHero = variant === 'hero';
+    const isMobileViewport = window.innerWidth < 900;
     const enableShadows = variant !== 'vignette';
+    const highQuality = isHero && !isMobileViewport;
 
     let renderer: THREE.WebGLRenderer;
     try {
@@ -141,56 +201,97 @@ export function CampusWorld({
       return;
     }
 
-    const dprCap = variant === 'vignette' ? 1.4 : 1.75;
+    const dprCap = variant === 'vignette' ? 1.35 : isMobileViewport ? 1.5 : 1.75;
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.shadowMap.enabled = enableShadows;
-    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.06;
 
     const scene = new THREE.Scene();
-    const fog = new THREE.FogExp2(0xe7e0d2, 0.015);
+    const fog = new THREE.FogExp2(0xe7e0d2, 0.013);
     scene.fog = fog;
 
-    const camera = new THREE.PerspectiveCamera(40, 1, 0.35, 190);
-    const set = buildCampusSet(scene, enableShadows);
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.35, 220);
+    const set = buildCampusSet(scene, enableShadows, highQuality);
+
+    // Pre-cache PMREM HDR-like environment reflections per mood (instant zero-stall switches!)
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    const envCache = new Map<MoodId, THREE.WebGLRenderTarget>();
+    const getEnvForMood = (id: MoodId): THREE.Texture => {
+      let rt = envCache.get(id);
+      if (!rt) {
+        rt = buildMoodEnvMap(pmrem, id);
+        envCache.set(id, rt);
+      }
+      return rt.texture;
+    };
+    scene.environment = getEnvForMood(isHero ? 'dawn' : 'morning');
+    let currentEnvMood: MoodId = isHero ? 'dawn' : 'morning';
 
     // Core lights
-    const hemiLight = new THREE.HemisphereLight(0xeaf3fc, 0xc2b8a3, 0.9);
+    const hemiLight = new THREE.HemisphereLight(0xeaf3fc, 0xc2b8a3, 0.94);
     scene.add(hemiLight);
 
-    const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.2);
+    const sunLight = new THREE.DirectionalLight(0xfff0d4, 2.3);
     sunLight.position.set(22, 24, 18);
     if (enableShadows) {
       sunLight.castShadow = true;
-      sunLight.shadow.mapSize.set(1024, 1024);
+      const smSize = highQuality ? 2048 : 1024;
+      sunLight.shadow.mapSize.set(smSize, smSize);
       sunLight.shadow.camera.near = 2;
-      sunLight.shadow.camera.far = 75;
-      const d = 22;
+      sunLight.shadow.camera.far = 85;
+      const d = 24;
       sunLight.shadow.camera.left = -d;
       sunLight.shadow.camera.right = d;
       sunLight.shadow.camera.top = d;
       sunLight.shadow.camera.bottom = -d;
-      sunLight.shadow.bias = -0.0005;
+      sunLight.shadow.bias = -0.0004;
+      sunLight.shadow.normalBias = 0.025;
     }
     scene.add(sunLight);
 
-    const rimLight = new THREE.DirectionalLight(0x9ec0db, 0.55);
+    const rimLight = new THREE.DirectionalLight(0x9ec0db, 0.58);
     rimLight.position.set(-18, 12, -16);
     scene.add(rimLight);
 
-    // Optional OrbitControls for hero Free Orbit handoff
+    // Subtle filmic post-processing for hero desktop (restrained bloom strictly > 1.05 threshold!)
+    let composer: EffectComposer | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    if (highQuality && !reducedMotion) {
+      composer = new EffectComposer(renderer);
+      composer.addPass(new RenderPass(scene, camera));
+      bloomPass = new UnrealBloomPass(
+        new THREE.Vector2(Math.max(1, container.clientWidth), Math.max(1, container.clientHeight)),
+        0.09, // subtle filmic halation strength (no blown specular highlights!)
+        0.32, // soft radius
+        1.52  // strictly bright emissive lantern & pendant bulbs only
+      );
+      composer.addPass(bloomPass);
+      composer.addPass(new OutputPass());
+    }
+
+    const renderFrame = () => {
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
+    };
+
+    // OrbitControls for hero Free Orbit exploration
     const controls = isHero ? new OrbitControls(camera, canvas) : null;
     if (controls) {
       controls.enableDamping = true;
       controls.dampingFactor = 0.07;
       controls.minDistance = 4.2;
-      controls.maxDistance = 48;
+      controls.maxDistance = 52;
       controls.maxPolarAngle = Math.PI * 0.485;
       controls.enabled = orbitRef.current;
     }
 
-    // Build centripetal Catmull-Rom curves for desktop & mobile hero choreography
+    // Centripetal Catmull-Rom curves for desktop & mobile hero choreography
     const desktopPosCurve = new THREE.CatmullRomCurve3(
       CAMPUS_CHAPTERS.map((c) => new THREE.Vector3(...c.pos)),
       false,
@@ -246,11 +347,7 @@ export function CampusWorld({
         const hitId = (hits[0]?.object.userData.hotspotId as string | undefined) ?? null;
         if (hitId !== lastHovered) {
           lastHovered = hitId;
-          if (orbitRef.current) {
-            canvas.style.cursor = hitId ? 'pointer' : 'grab';
-          } else {
-            canvas.style.cursor = hitId ? 'pointer' : 'default';
-          }
+          canvas.style.cursor = hitId ? 'pointer' : orbitRef.current ? 'grab' : 'default';
           onHoverRef.current?.(hitId);
         }
       }
@@ -264,11 +361,16 @@ export function CampusWorld({
     window.addEventListener('pointermove', onPointerMove, { passive: true });
     canvas.addEventListener('click', onPointerClick);
 
-    // Mood blending helper (continuous time-of-day interpolation)
     const applyMoodBlend = (idA: MoodId, idB: MoodId, u: number) => {
       const a = MOOD_PRESETS[idA];
       const b = MOOD_PRESETS[idB];
       const t = hermite(Math.max(0, Math.min(1, u)));
+
+      const dominantMood = u < 0.5 ? idA : idB;
+      if (dominantMood !== currentEnvMood) {
+        currentEnvMood = dominantMood;
+        scene.environment = getEnvForMood(dominantMood);
+      }
 
       tmpColorA.setHex(a.skyTop);
       tmpColorB.setHex(b.skyTop);
@@ -281,6 +383,9 @@ export function CampusWorld({
       tmpColorA.setHex(a.sunGlow);
       tmpColorB.setHex(b.sunGlow);
       set.skyMat.uniforms.uSunGlowColor!.value.copy(tmpColorA).lerp(tmpColorB, t);
+
+      set.skyMat.uniforms.uStarOpacity!.value = THREE.MathUtils.lerp(a.starOpacity, b.starOpacity, t);
+      set.skyMat.uniforms.uCloudOpacity!.value = THREE.MathUtils.lerp(a.cloudOpacity, b.cloudOpacity, t);
 
       tmpSunPosA.set(...a.sunPos);
       tmpSunPosB.set(...b.sunPos);
@@ -317,18 +422,18 @@ export function CampusWorld({
       renderer.toneMappingExposure = THREE.MathUtils.lerp(a.exposure, b.exposure, t);
       const ag = THREE.MathUtils.lerp(a.atriumGlow, b.atriumGlow, t);
       set.atriumGlowLight.intensity = ag;
-      set.glassMat.emissiveIntensity = 0.08 + ag * 0.14;
+      set.glassMat.emissiveIntensity = 0.06 + ag * 0.13;
       set.bollardGlowMat.emissiveIntensity = THREE.MathUtils.lerp(a.bollardGlow, b.bollardGlow, t);
-      set.clockMat.emissiveIntensity = 0.08 + (ag > 1.8 ? 0.3 : 0);
+      set.coveLightMat.emissiveIntensity = THREE.MathUtils.lerp(a.coveGlow, b.coveGlow, t);
+      set.clockMat.emissiveIntensity = 0.08 + (ag > 1.8 ? 0.34 : 0);
 
       const sOp = THREE.MathUtils.lerp(a.shaftOpacity, b.shaftOpacity, t);
       for (const sm of set.shaftMaterials) {
         sm.uniforms.uOpacity!.value = sOp;
       }
-      set.motesMat.uniforms.uOpacity!.value = 0.25 + sOp * 1.4;
+      set.motesMat.uniforms.uOpacity!.value = 0.18 + sOp * 1.15;
     };
 
-    // Theme fallback listener for non-hero views (`auth` / `vignette`)
     let isDarkTheme = document.documentElement.classList.contains('dark');
     const onThemeChange = (e: Event) => {
       const custom = e as CustomEvent<{ dark: boolean }>;
@@ -337,7 +442,6 @@ export function CampusWorld({
     };
     window.addEventListener('cp-theme-change', onThemeChange);
 
-    // Resize observer
     let isPortrait = false;
     const resize = () => {
       const w = container.clientWidth;
@@ -345,6 +449,8 @@ export function CampusWorld({
       if (w <= 0 || h <= 0) return;
       isPortrait = w / h < 0.85;
       renderer.setSize(w, h, false);
+      if (composer) composer.setSize(w, h);
+      if (bloomPass) bloomPass.resolution.set(w, h);
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       set.motesMat.uniforms.uPixelRatio!.value = renderer.getPixelRatio();
@@ -360,7 +466,6 @@ export function CampusWorld({
     };
     canvas.addEventListener('webglcontextlost', onContextLost);
 
-    // Visibility pause for offscreen / hidden tabs
     let isVisible = true;
     const io = new IntersectionObserver(
       (entries) => {
@@ -376,7 +481,6 @@ export function CampusWorld({
     };
     document.addEventListener('visibilitychange', onVisibility);
 
-    // Evaluate scene state at normalized scroll progress [0..1]
     const evaluateScene = (progress: number, dt: number, elapsed: number, snap: boolean) => {
       const clamped = Math.max(0, Math.min(1, progress));
       const count = CAMPUS_CHAPTERS.length;
@@ -388,7 +492,6 @@ export function CampusWorld({
       const chA = CAMPUS_CHAPTERS[idxA]!;
       const chB = CAMPUS_CHAPTERS[idxB]!;
 
-      // Mood interpolation (manual override locks it cleanly)
       if (moodRef.current) {
         applyMoodBlend(moodRef.current, moodRef.current, 0);
       } else if (isHero) {
@@ -398,12 +501,13 @@ export function CampusWorld({
         applyMoodBlend(m, m, 0);
       }
 
-      // Narrative sculptures driven smoothly by scroll
       const wireAmt = THREE.MathUtils.lerp(chA.wireframe, chB.wireframe, h);
       const pulseAmt = THREE.MathUtils.lerp(chA.attendanceSculpture, chB.attendanceSculpture, h);
       const hashAmt = THREE.MathUtils.lerp(chA.hashChain, chB.hashChain, h);
 
-      set.wireframeMat.opacity = isHero ? wireAmt * 0.52 : 0;
+      set.wireframeMat.opacity = isHero ? wireAmt * 0.48 : 0;
+      set.blueprintMat.uniforms.uOpacity!.value = isHero ? wireAmt * 0.42 : 0;
+      set.blueprintMat.uniforms.uTime!.value = elapsed;
 
       // Scene 05 Attendance Pulse Sculpture
       const attVis = isHero ? pulseAmt : 0.25;
@@ -418,7 +522,7 @@ export function CampusWorld({
         const ring = set.attendanceRings[r]!;
         const rp = (elapsed * 0.35 + r * 0.33) % 1;
         ring.scale.setScalar(0.8 + rp * 1.15);
-        (ring.material as THREE.MeshBasicMaterial).opacity = (1 - rp) * 0.48 * attVis;
+        (ring.material as THREE.MeshBasicMaterial).opacity = (1 - rp) * 0.44 * attVis;
       }
 
       // Scene 06 SHA-256 Hash-Chain Sculpture
@@ -429,12 +533,12 @@ export function CampusWorld({
         const block = set.hashBlocks[i]!;
         const mat = block.material as THREE.MeshPhysicalMaterial;
         mat.opacity = hashVis * 0.92;
-        block.rotation.y = elapsed * 0.35 + i * 0.5;
-        block.position.y = 3.0 + i * 1.15 + Math.sin(elapsed * 1.4 + i) * 0.12;
+        block.rotation.y = elapsed * 0.32 + i * 0.5;
+        block.position.y = 3.0 + i * 1.15 + Math.sin(elapsed * 1.3 + i) * 0.1;
       }
       const pktMat = set.hashPacket.material as THREE.MeshBasicMaterial;
       pktMat.opacity = hashVis;
-      const pktU = Math.max(0, Math.min(0.9999, ((elapsed * 0.28) % 1 + 1) % 1));
+      const pktU = Math.max(0, Math.min(0.9999, ((elapsed * 0.26) % 1 + 1) % 1));
       set.hashCurve.getPointAt(pktU, set.hashPacket.position);
 
       // Beacon semantic state sync
@@ -451,28 +555,27 @@ export function CampusWorld({
       set.kioskScreenMat.color.lerp(tmpBeacon, cLerp);
       set.kioskScreenMat.emissive.lerp(tmpBeacon, cLerp);
 
-      // Beacon breathing + water ripple + tree breeze
-      const pulse = (Math.sin(elapsed * 2.1) + 1) * 0.5;
-      set.beaconCoreMat.emissiveIntensity = 1.1 + pulse * 0.65;
-      set.beaconCore.rotation.y += dt * 0.45;
-      const rp = (elapsed * 0.4) % 1;
+      const pulse = (Math.sin(elapsed * 2.0) + 1) * 0.5;
+      set.beaconCoreMat.emissiveIntensity = 1.1 + pulse * 0.6;
+      set.beaconCore.rotation.y += dt * 0.42;
+      const rp = (elapsed * 0.38) % 1;
       set.beaconRing.scale.setScalar(0.95 + rp * 2.15);
-      set.beaconRingMat.opacity = (1 - rp) * 0.45;
+      set.beaconRingMat.opacity = (1 - rp) * 0.42;
 
-      set.textures.waterBump.offset.x = (elapsed * 0.025) % 1;
-      set.textures.waterBump.offset.y = Math.sin(elapsed * 0.28) * 0.06;
+      // Dual-layer sky, water normal ripple & gentle breeze
+      set.skyMat.uniforms.uTime!.value = elapsed;
+      set.textures.waterNormal.offset.x = (elapsed * 0.018) % 1;
+      set.textures.waterNormal.offset.y = Math.sin(elapsed * 0.24) * 0.045;
       set.motesMat.uniforms.uTime!.value = elapsed;
       for (const sm of set.shaftMaterials) sm.uniforms.uTime!.value = elapsed;
       for (let i = 0; i < set.treeGroups.length; i++) {
-        set.treeGroups[i]!.rotation.z = Math.sin(elapsed * 0.78 + i * 1.25) * 0.015;
+        set.treeGroups[i]!.rotation.z = Math.sin(elapsed * 0.72 + i * 1.25) * 0.012;
       }
 
-      // Camera choreography (Free Orbit overrides when user toggles it)
       if (isHero && controls) {
         controls.enabled = orbitRef.current;
         if (orbitRef.current) {
           controls.update();
-          // Ground clearance clamp
           if (camera.position.y < 1.1) camera.position.y = 1.1;
           return {
             chapterIndex: Math.round(scaled),
@@ -483,7 +586,6 @@ export function CampusWorld({
           };
         }
 
-        // Blended Catmull-Rom + hermite waypoint arc (exact landings + cinematic curves!)
         const posA = isPortrait ? chA.mobilePos : chA.pos;
         const posB = isPortrait ? chB.mobilePos : chB.pos;
         segPos.set(
@@ -496,10 +598,12 @@ export function CampusWorld({
         const arcWeight = Math.sin(lt * Math.PI) * 0.55;
         desiredPos.copy(segPos).lerp(splinePos, arcWeight);
 
-        // Subtle pointer parallax (softened inside interior atrium so framing stays tight)
-        const paraAmp = idxA === 3 || idxB === 3 ? 0.25 : 0.9;
-        desiredPos.x += pointerX * paraAmp + Math.sin(elapsed * 0.14) * 0.25;
-        desiredPos.y -= pointerY * (paraAmp * 0.45);
+        // Damp parallax inside atrium doorway so zero wall clipping ever happens
+        const paraAmp = idxA === 3 || idxB === 3 ? 0.2 : 0.85;
+        desiredPos.x += pointerX * paraAmp + Math.sin(elapsed * 0.14) * 0.22;
+        desiredPos.y -= pointerY * (paraAmp * 0.42);
+        // Ground safety clamp
+        if (desiredPos.y < 1.05) desiredPos.y = 1.05;
 
         segTarget.set(
           THREE.MathUtils.lerp(chA.target[0], chB.target[0], h),
@@ -515,7 +619,6 @@ export function CampusWorld({
         camera.lookAt(currentLook);
         controls.target.copy(currentLook);
 
-        // Focal length -> exact FOV
         const fmA = isPortrait ? chA.mobileFocalMm : chA.focalMm;
         const fmB = isPortrait ? chB.mobileFocalMm : chB.focalMm;
         const focalMm = THREE.MathUtils.lerp(fmA, fmB, h);
@@ -525,7 +628,6 @@ export function CampusWorld({
           camera.updateProjectionMatrix();
         }
 
-        // Subtle cinematic roll banking during sweeping curves
         const rollDeg = THREE.MathUtils.lerp(chA.rollDeg, chB.rollDeg, h);
         if (Math.abs(rollDeg) > 0.01) {
           camera.getWorldDirection(tmpForward);
@@ -544,9 +646,9 @@ export function CampusWorld({
         const preset = variant === 'auth' ? AUTH_PRESET : VIGNETTE_PRESET;
         const driftX =
           variant === 'vignette'
-            ? Math.sin(elapsed * 0.28) * 1.6
-            : Math.sin(elapsed * 0.16) * 0.8 + pointerX * 0.9;
-        const driftY = variant === 'vignette' ? 0 : -pointerY * 0.4;
+            ? Math.sin(elapsed * 0.28) * 1.5
+            : Math.sin(elapsed * 0.16) * 0.75 + pointerX * 0.85;
+        const driftY = variant === 'vignette' ? 0 : -pointerY * 0.36;
         desiredPos.set(preset.pos[0] + driftX, preset.pos[1] + driftY, preset.pos[2]);
         desiredTarget.set(...preset.target);
         const damp = snap ? 1 : 1 - Math.exp(-3.4 * dt);
@@ -559,19 +661,30 @@ export function CampusWorld({
       }
     };
 
-    // Initial snap to exact start frame
     let smoothProgress = isHero ? scrollRef.current : 0;
     const renderStaticFrame = () => {
       smoothProgress = isHero ? scrollRef.current : 0;
       const telemetry = evaluateScene(smoothProgress, 0.016, 0.5, true);
       if (telemetry) onTelemetryRef.current?.(telemetry);
-      renderer.render(scene, camera);
+      renderFrame();
     };
     renderOnceRef.current = reducedMotion ? renderStaticFrame : null;
+    resetActionRef.current = () => {
+      if (isHero && controls) {
+        const ch = CAMPUS_CHAPTERS[Math.round(scrollRef.current * (CAMPUS_CHAPTERS.length - 1))] ?? CAMPUS_CHAPTERS[0]!;
+        camera.position.set(...(isPortrait ? ch.mobilePos : ch.pos));
+        currentLook.set(...ch.target);
+        controls.target.copy(currentLook);
+        camera.lookAt(currentLook);
+        camera.fov = focalLengthToFov(isPortrait ? ch.mobileFocalMm : ch.focalMm);
+        camera.updateProjectionMatrix();
+        controls.update();
+        renderFrame();
+      }
+    };
 
-    // Seed initial frame
     evaluateScene(smoothProgress, 0.016, 0.5, true);
-    renderer.render(scene, camera);
+    renderFrame();
 
     let rafId = 0;
     let lastTime = performance.now();
@@ -598,7 +711,7 @@ export function CampusWorld({
         lastTelemetryPush = now;
         onTelemetryRef.current?.(telemetry);
       }
-      renderer.render(scene, camera);
+      renderFrame();
     };
 
     if (!reducedMotion) {
@@ -607,6 +720,7 @@ export function CampusWorld({
 
     return () => {
       renderOnceRef.current = null;
+      resetActionRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
       io.disconnect();
@@ -616,6 +730,10 @@ export function CampusWorld({
       window.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('click', onPointerClick);
       canvas.removeEventListener('webglcontextlost', onContextLost);
+      for (const rt of envCache.values()) rt.dispose();
+      envCache.clear();
+      pmrem.dispose();
+      composer?.dispose();
       set.dispose();
       renderer.dispose();
     };

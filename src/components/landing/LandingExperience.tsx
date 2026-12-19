@@ -13,6 +13,7 @@ import {
   Lock,
   ShieldCheck,
   Database,
+  RotateCcw,
 } from 'lucide-react';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { CampusWorldLoader } from '@/components/three/CampusWorldLoader';
@@ -37,6 +38,7 @@ export function LandingExperience() {
   const [scrollProgress, setScrollProgress] = React.useState(0);
   const [activeIdx, setActiveIdx] = React.useState(0);
   const [freeOrbit, setFreeOrbit] = React.useState(false);
+  const [resetSignal, setResetSignal] = React.useState(0);
   const [moodOverride, setMoodOverride] = React.useState<MoodId | null>(null);
   const [moodMenuOpen, setMoodMenuOpen] = React.useState(false);
   const [selectedHotspotId, setSelectedHotspotId] = React.useState<string | null>(null);
@@ -148,6 +150,7 @@ export function LandingExperience() {
           chapter={activeIdx}
           moodOverride={moodOverride}
           freeOrbit={freeOrbit}
+          resetSignal={resetSignal}
           onHotspotSelect={(id) => {
             if (id) setSelectedHotspotId(id);
           }}
@@ -202,6 +205,19 @@ export function LandingExperience() {
                 {freeOrbit ? 'Guided Tour' : 'Free Orbit'}
               </span>
             </button>
+
+            {freeOrbit && (
+              <button
+                type="button"
+                onClick={() => setResetSignal((n) => n + 1)}
+                aria-label="Reset camera framing"
+                title="Reset camera framing"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/20 bg-white/5 px-2 font-mono text-[11px] uppercase tracking-wider text-[#F4F0E8] transition-colors hover:bg-white/15"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-[#D6B07A]" />
+                <span className="hidden md:inline">Reset</span>
+              </button>
+            )}
 
             {/* Atmosphere mood picker */}
             <div className="relative">
@@ -409,12 +425,12 @@ export function LandingExperience() {
               className={`mx-auto flex min-h-[108vh] max-w-7xl items-center px-4 py-24 sm:px-8 lg:pr-44 xl:pr-52 ${alignClass}`}
             >
               <div
-                className={`pointer-events-auto rounded-2xl border p-6 backdrop-blur-md transition-colors duration-500 sm:p-8 ${cardTone} ${
+                className={`pointer-events-auto rounded-2xl border p-6 backdrop-blur-md transition-colors duration-500 sm:p-8 ${
                   isSecurityScene
-                    ? 'max-w-3xl'
+                    ? 'max-w-3xl border-white/15 bg-[#0D1619]/90 text-[#F4F0E8] shadow-xl'
                     : isWide
-                      ? 'max-w-2xl'
-                      : 'max-w-lg'
+                      ? `max-w-2xl ${cardTone}`
+                      : `max-w-md ${cardTone}`
                 } ${idx === 0 ? 'cp-film-enter' : ''}`}
               >
                 <p className="font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-[#B88446]">
@@ -431,7 +447,7 @@ export function LandingExperience() {
                   </h2>
                 )}
 
-                <p className={`mt-4 text-sm leading-relaxed sm:text-base ${bodyTone}`}>
+                <p className={`mt-4 text-sm leading-relaxed sm:text-base ${isSecurityScene ? 'text-[#CBD3D4]' : bodyTone}`}>
                   {ch.body}
                 </p>
 
@@ -495,7 +511,11 @@ export function LandingExperience() {
                     <button
                       type="button"
                       onClick={() => setSelectedHotspotId(ch.hotspotId!)}
-                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 font-mono text-[11px] uppercase tracking-wider transition-colors ${chipTone}`}
+                      className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 font-mono text-[11px] uppercase tracking-wider transition-colors ${
+                        isSecurityScene
+                          ? 'border-white/20 bg-white/10 text-[#F4F0E8] hover:bg-white/20'
+                          : chipTone
+                      }`}
                     >
                       <Compass className="h-3.5 w-3.5" /> Inspect Landmark
                     </button>

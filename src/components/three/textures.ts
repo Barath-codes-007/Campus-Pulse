@@ -19,240 +19,407 @@ function mulberry32(seed: number): () => number {
   };
 }
 
+/**
+ * Synthesizes a smooth tangent-space Normal Map (DataTexture / CanvasTexture) from a grayscale height canvas.
+ * Ensures proper bevel highlights & mortar-joint shadow depth under grazing sunlight.
+ */
+function heightCanvasToNormalTexture(
+  heightCanvas: HTMLCanvasElement,
+  strength = 2.0,
+  repeatX = 1,
+  repeatY = 1
+): THREE.CanvasTexture {
+  const w = heightCanvas.width;
+  const h = heightCanvas.height;
+  const srcCtx = heightCanvas.getContext('2d')!;
+  const srcData = srcCtx.getImageData(0, 0, w, h).data;
+
+  const [outCanvas, outCtx] = makeCanvas(w, h);
+  const outImg = outCtx.createImageData(w, h);
+  const out = outImg.data;
+
+  const sample = (x: number, y: number) => {
+    const wx = ((x % w) + w) % w;
+    const wy = ((y % h) + h) % h;
+    return (srcData[(wy * w + wx) * 4] ?? 128) / 255;
+  };
+
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const dx = (sample(x + 1, y) - sample(x - 1, y)) * strength;
+      const dy = (sample(x, y + 1) - sample(x, y - 1)) * strength;
+      const nx = -dx;
+      const ny = dy;
+      const nz = 1.0;
+      const len = Math.hypot(nx, ny, nz);
+      const idx = (y * w + x) * 4;
+      out[idx] = Math.round(((nx / len) * 0.5 + 0.5) * 255);
+      out[idx + 1] = Math.round(((ny / len) * 0.5 + 0.5) * 255);
+      out[idx + 2] = Math.round(((nz / len) * 0.5 + 0.5) * 255);
+      out[idx + 3] = 255;
+    }
+  }
+  outCtx.putImageData(outImg, 0, 0);
+
+  const tex = new THREE.CanvasTexture(outCanvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  // Normal maps are linear data, NEVER sRGB
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 export interface ProceduralTextureSet {
   travertineMap: THREE.CanvasTexture;
-  travertineBump: THREE.CanvasTexture;
+  travertineNormal: THREE.CanvasTexture;
   travertineRough: THREE.CanvasTexture;
+  concreteMap: THREE.CanvasTexture;
+  concreteNormal: THREE.CanvasTexture;
   paverMap: THREE.CanvasTexture;
-  paverBump: THREE.CanvasTexture;
+  paverNormal: THREE.CanvasTexture;
+  paverRough: THREE.CanvasTexture;
   timberMap: THREE.CanvasTexture;
+  timberNormal: THREE.CanvasTexture;
   terrazzoMap: THREE.CanvasTexture;
-  waterBump: THREE.CanvasTexture;
+  terrazzoRough: THREE.CanvasTexture;
+  waterNormal: THREE.CanvasTexture;
   clockFaceMap: THREE.CanvasTexture;
   dispose: () => void;
 }
 
-export function createCampusTextures(): ProceduralTextureSet {
+export function createCampusTextures(highRes = true): ProceduralTextureSet {
   const rand = mulberry32(4217);
+  const sz = highRes ? 1024 : 512;
+  const aniso = highRes ? 8 : 4;
 
-  // 1. Honed Travertine Limestone (albedo + bump + roughness)
-  const [trC, trCtx] = makeCanvas(512, 512);
-  const [trBC, trBCtx] = makeCanvas(512, 512);
-  const [trRC, trRCtx] = makeCanvas(512, 512);
-  trCtx.fillStyle = '#EAE3D5';
-  trCtx.fillRect(0, 0, 512, 512);
-  trBCtx.fillStyle = '#C8C8C8';
-  trBCtx.fillRect(0, 0, 512, 512);
-  trRCtx.fillStyle = '#CECECE';
-  trRCtx.fillRect(0, 0, 512, 512);
+  // === 1. Honed Roman Travertine Ashlar Masonry (Albedo + Normal + Roughness) ===
+  const [trC, trCtx] = makeCanvas(sz, sz);
+  const [trHC, trHCtx] = makeCanvas(sz, sz);
+  const [trRC, trRCtx] = makeCanvas(sz, sz);
+  trCtx.fillStyle = '#E8E0D1';
+  trCtx.fillRect(0, 0, sz, sz);
+  trHCtx.fillStyle = '#888888';
+  trHCtx.fillRect(0, 0, sz, sz);
+  trRCtx.fillStyle = '#C8C8C8';
+  trRCtx.fillRect(0, 0, sz, sz);
 
   const rows = 8;
-  const rowH = 512 / rows;
+  const cols = 4;
+  const rowH = sz / rows;
+  const colW = sz / cols;
+  const joint = highRes ? 3 : 2;
   for (let r = 0; r < rows; r++) {
-    const offset = r % 2 === 0 ? 0 : 64;
-    const cols = 4;
-    const colW = 512 / cols;
+    const offset = r % 2 === 0 ? 0 : colW * 0.5;
     for (let c = -1; c <= cols; c++) {
       const x = c * colW + offset;
       const y = r * rowH;
-      const shade = Math.floor((rand() - 0.5) * 16);
-      trCtx.fillStyle = `rgb(${235 + shade},${228 + shade},${214 + shade})`;
-      trCtx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
+      const shade = Math.floor((rand() - 0.5) * 18);
+      const warm = Math.floor((rand() - 0.5) * 6);
+      trCtx.fillStyle = `rgb(${233 + shade + warm},${225 + shade},${210 + shade - warm})`;
+      trCtx.fillRect(x + joint, y + joint, colW - joint * 2, rowH - joint * 2);
 
-      const roughV = 190 + Math.floor((rand() - 0.5) * 35);
-      trRCtx.fillStyle = `rgb(${roughV},${roughV},${roughV})`;
-      trRCtx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
+      // Height variation per block for realistic raking sunlight
+      const hv = 192 + Math.floor((rand() - 0.5) * 28);
+      trHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      trHCtx.fillRect(x + joint, y + joint, colW - joint * 2, rowH - joint * 2);
 
-      for (let v = 0; v < 6; v++) {
-        trCtx.fillStyle = `rgba(176, 164, 144, ${0.06 + rand() * 0.09})`;
-        trCtx.fillRect(x + 2, y + rand() * rowH, colW - 4, 1 + rand() * 2.5);
+      const rv = 178 + Math.floor((rand() - 0.5) * 38);
+      trRCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      trRCtx.fillRect(x + joint, y + joint, colW - joint * 2, rowH - joint * 2);
+
+      // Subtle horizontal Roman travertine sedimentary veins
+      for (let v = 0; v < 9; v++) {
+        const vy = y + joint + rand() * (rowH - joint * 2);
+        const vh = 1 + rand() * (highRes ? 3.5 : 2);
+        trCtx.fillStyle = `rgba(164, 150, 128, ${0.06 + rand() * 0.11})`;
+        trCtx.fillRect(x + joint, vy, colW - joint * 2, vh);
+        trHCtx.fillStyle = `rgba(145, 145, 145, ${0.08 + rand() * 0.12})`;
+        trHCtx.fillRect(x + joint, vy, colW - joint * 2, vh * 0.7);
       }
 
-      trCtx.fillStyle = 'rgba(138, 128, 112, 0.36)';
-      trCtx.fillRect(x, y, colW, 2);
-      trCtx.fillRect(x, y, 2, rowH);
-
-      trBCtx.fillStyle = `rgb(${208 + shade},${208 + shade},${208 + shade})`;
-      trBCtx.fillRect(x + 2, y + 2, colW - 4, rowH - 4);
-      trBCtx.fillStyle = '#565656';
-      trBCtx.fillRect(x, y, colW, 2);
-      trBCtx.fillRect(x, y, 2, rowH);
-
-      trRCtx.fillStyle = '#EAEAEA';
-      trRCtx.fillRect(x, y, colW, 2);
-      trRCtx.fillRect(x, y, 2, rowH);
+      // Crisp recessed mortar joints
+      trCtx.fillStyle = 'rgba(128, 118, 102, 0.48)';
+      trCtx.fillRect(x, y, colW, joint);
+      trCtx.fillRect(x, y, joint, rowH);
+      trHCtx.fillStyle = '#383838';
+      trHCtx.fillRect(x, y, colW, joint);
+      trHCtx.fillRect(x, y, joint, rowH);
+      trRCtx.fillStyle = '#F0F0F0';
+      trRCtx.fillRect(x, y, colW, joint);
+      trRCtx.fillRect(x, y, joint, rowH);
     }
   }
-  for (let i = 0; i < 1600; i++) {
-    const px = rand() * 512;
-    const py = rand() * 512;
-    trCtx.fillStyle = rand() > 0.5 ? 'rgba(255,252,244,0.16)' : 'rgba(118,108,94,0.08)';
-    trCtx.fillRect(px, py, 1.5, 1.5);
+  // Fine limestone mineral pitting
+  for (let i = 0; i < (highRes ? 4200 : 1400); i++) {
+    const px = rand() * sz;
+    const py = rand() * sz;
+    trCtx.fillStyle = rand() > 0.55 ? 'rgba(255,252,245,0.18)' : 'rgba(110,98,84,0.10)';
+    trCtx.fillRect(px, py, highRes ? 2 : 1.5, 1.5);
   }
 
   const travertineMap = new THREE.CanvasTexture(trC);
   travertineMap.wrapS = travertineMap.wrapT = THREE.RepeatWrapping;
   travertineMap.repeat.set(2, 1);
   travertineMap.colorSpace = THREE.SRGBColorSpace;
-  travertineMap.anisotropy = 4;
+  travertineMap.anisotropy = aniso;
 
-  const travertineBump = new THREE.CanvasTexture(trBC);
-  travertineBump.wrapS = travertineBump.wrapT = THREE.RepeatWrapping;
-  travertineBump.repeat.set(2, 1);
-
+  const travertineNormal = heightCanvasToNormalTexture(trHC, 2.4, 2, 1);
   const travertineRough = new THREE.CanvasTexture(trRC);
   travertineRough.wrapS = travertineRough.wrapT = THREE.RepeatWrapping;
   travertineRough.repeat.set(2, 1);
+  travertineRough.colorSpace = THREE.NoColorSpace;
+  travertineRough.anisotropy = aniso;
 
-  // 2. Courtyard Pavers
-  const [pvC, pvCtx] = makeCanvas(512, 512);
-  const [pvBC, pvBCtx] = makeCanvas(512, 512);
-  pvCtx.fillStyle = '#C6BFAF';
-  pvCtx.fillRect(0, 0, 512, 512);
-  pvBCtx.fillStyle = '#707070';
-  pvBCtx.fillRect(0, 0, 512, 512);
+  // === 2. Architectural Board-Formed Concrete (Plinths & Shear Cores) ===
+  const [cnC, cnCtx] = makeCanvas(512, 512);
+  const [cnHC, cnHCtx] = makeCanvas(512, 512);
+  cnCtx.fillStyle = '#BFC0BA';
+  cnCtx.fillRect(0, 0, 512, 512);
+  cnHCtx.fillStyle = '#8C8C8C';
+  cnHCtx.fillRect(0, 0, 512, 512);
+  for (let b = 0; b < 16; b++) {
+    const by = b * 32;
+    const shade = Math.floor((rand() - 0.5) * 18);
+    cnCtx.fillStyle = `rgb(${188 + shade},${187 + shade},${179 + shade})`;
+    cnCtx.fillRect(0, by + 1, 512, 30);
+    cnCtx.fillStyle = 'rgba(92,90,84,0.3)';
+    cnCtx.fillRect(0, by, 512, 1.5);
+    const hv = 165 + shade;
+    cnHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    cnHCtx.fillRect(0, by + 1, 512, 30);
+    cnHCtx.fillStyle = '#4A4A4A';
+    cnHCtx.fillRect(0, by, 512, 1.5);
+    // Form tie holes
+    for (const tx of [64, 256, 448]) {
+      cnCtx.fillStyle = 'rgba(72,70,66,0.52)';
+      cnCtx.beginPath();
+      cnCtx.arc(tx, by + 16, 3.2, 0, Math.PI * 2);
+      cnCtx.fill();
+      cnHCtx.fillStyle = '#2A2A2A';
+      cnHCtx.beginPath();
+      cnHCtx.arc(tx, by + 16, 3.5, 0, Math.PI * 2);
+      cnHCtx.fill();
+    }
+  }
+  const concreteMap = new THREE.CanvasTexture(cnC);
+  concreteMap.wrapS = concreteMap.wrapT = THREE.RepeatWrapping;
+  concreteMap.repeat.set(3, 1);
+  concreteMap.colorSpace = THREE.SRGBColorSpace;
+  concreteMap.anisotropy = aniso;
+  const concreteNormal = heightCanvasToNormalTexture(cnHC, 1.8, 3, 1);
+
+  // === 3. Courtyard Ashlar Basalt & Limestone Pavers (Albedo + Normal + Roughness) ===
+  const [pvC, pvCtx] = makeCanvas(sz, sz);
+  const [pvHC, pvHCtx] = makeCanvas(sz, sz);
+  const [pvRC, pvRCtx] = makeCanvas(sz, sz);
+  pvCtx.fillStyle = '#BEB7A7';
+  pvCtx.fillRect(0, 0, sz, sz);
+  pvHCtx.fillStyle = '#444444';
+  pvHCtx.fillRect(0, 0, sz, sz);
+  pvRCtx.fillStyle = '#EAEAEA';
+  pvRCtx.fillRect(0, 0, sz, sz);
 
   const pGrid = 8;
-  const pSize = 512 / pGrid;
+  const pSize = sz / pGrid;
+  const pGap = highRes ? 4 : 2;
   for (let r = 0; r < pGrid; r++) {
-    for (let c = 0; c < pGrid; c++) {
-      const shade = Math.floor((rand() - 0.5) * 22);
-      pvCtx.fillStyle = `rgb(${215 + shade},${209 + shade},${196 + shade})`;
-      pvCtx.fillRect(c * pSize + 2, r * pSize + 2, pSize - 4, pSize - 4);
-      pvBCtx.fillStyle = `rgb(${212 + Math.floor(shade * 0.6)},${212 + Math.floor(shade * 0.6)},${212 + Math.floor(shade * 0.6)})`;
-      pvBCtx.fillRect(c * pSize + 2, r * pSize + 2, pSize - 4, pSize - 4);
+    const off = r % 2 === 0 ? 0 : pSize * 0.5;
+    for (let c = -1; c <= pGrid; c++) {
+      const px = c * pSize + off;
+      const py = r * pSize;
+      const shade = Math.floor((rand() - 0.5) * 24);
+      pvCtx.fillStyle = `rgb(${210 + shade},${204 + shade},${191 + shade})`;
+      pvCtx.fillRect(px + pGap, py + pGap, pSize - pGap * 2, pSize - pGap * 2);
+
+      // Micro-wear & natural sheen variation
+      const rv = 155 + Math.floor(rand() * 75);
+      pvRCtx.fillStyle = `rgb(${rv},${rv},${rv})`;
+      pvRCtx.fillRect(px + pGap, py + pGap, pSize - pGap * 2, pSize - pGap * 2);
+
+      const hv = 205 + Math.floor((rand() - 0.5) * 30);
+      pvHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+      pvHCtx.fillRect(px + pGap, py + pGap, pSize - pGap * 2, pSize - pGap * 2);
     }
   }
   const paverMap = new THREE.CanvasTexture(pvC);
   paverMap.wrapS = paverMap.wrapT = THREE.RepeatWrapping;
-  paverMap.repeat.set(8, 7);
+  paverMap.repeat.set(9, 8);
   paverMap.colorSpace = THREE.SRGBColorSpace;
-  paverMap.anisotropy = 4;
+  paverMap.anisotropy = aniso;
+  const paverNormal = heightCanvasToNormalTexture(pvHC, 2.2, 9, 8);
+  const paverRough = new THREE.CanvasTexture(pvRC);
+  paverRough.wrapS = paverRough.wrapT = THREE.RepeatWrapping;
+  paverRough.repeat.set(9, 8);
+  paverRough.colorSpace = THREE.NoColorSpace;
 
-  const paverBump = new THREE.CanvasTexture(pvBC);
-  paverBump.wrapS = paverBump.wrapT = THREE.RepeatWrapping;
-  paverBump.repeat.set(8, 7);
-
-  // 3. Architectural Oak / Cedar Timber
-  const [tmC, tmCtx] = makeCanvas(256, 256);
-  tmCtx.fillStyle = '#8C623D';
-  tmCtx.fillRect(0, 0, 256, 256);
-  for (let x = 0; x < 256; x += 2) {
-    const tone = Math.sin(x * 0.16) * 12 + (rand() - 0.5) * 16;
-    tmCtx.fillStyle = `rgba(${108 + tone}, ${72 + tone * 0.7}, ${42 + tone * 0.5}, 0.58)`;
-    tmCtx.fillRect(x, 0, 2, 256);
+  // === 4. Quarter-Sawn Warm Cedar / Oak Timber (Albedo + Normal) ===
+  const [tmC, tmCtx] = makeCanvas(512, 512);
+  const [tmHC, tmHCtx] = makeCanvas(512, 512);
+  tmCtx.fillStyle = '#8A5F38';
+  tmCtx.fillRect(0, 0, 512, 512);
+  tmHCtx.fillStyle = '#808080';
+  tmHCtx.fillRect(0, 0, 512, 512);
+  for (let x = 0; x < 512; x += 2) {
+    const ring = Math.sin(x * 0.14) * 14 + Math.cos(x * 0.047) * 9 + (rand() - 0.5) * 14;
+    tmCtx.fillStyle = `rgba(${114 + ring}, ${74 + ring * 0.72}, ${42 + ring * 0.5}, 0.65)`;
+    tmCtx.fillRect(x, 0, 2, 512);
+    const hv = Math.max(0, Math.min(255, Math.round(128 + ring * 1.4)));
+    tmHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    tmHCtx.fillRect(x, 0, 2, 512);
   }
   const timberMap = new THREE.CanvasTexture(tmC);
   timberMap.wrapS = timberMap.wrapT = THREE.RepeatWrapping;
   timberMap.colorSpace = THREE.SRGBColorSpace;
+  timberMap.anisotropy = aniso;
+  const timberNormal = heightCanvasToNormalTexture(tmHC, 1.4, 1, 1);
 
-  // 4. Atrium Honed Terrazzo Floor
-  const [tzC, tzCtx] = makeCanvas(512, 512);
-  tzCtx.fillStyle = '#EDE7DB';
-  tzCtx.fillRect(0, 0, 512, 512);
-  const chipPalette = ['#C8BCA6', '#8F8270', '#163635', '#A87943', '#D9D2C4'];
-  for (let i = 0; i < 950; i++) {
-    tzCtx.fillStyle = chipPalette[Math.floor(rand() * chipPalette.length)]!;
-    const cx = rand() * 512;
-    const cy = rand() * 512;
-    const r = 1.4 + rand() * 4.2;
+  // === 5. Honed Venetian Terrazzo Floor w/ Brass Inlay Strips ===
+  const [tzC, tzCtx] = makeCanvas(sz, sz);
+  const [tzRC, tzRCtx] = makeCanvas(sz, sz);
+  tzCtx.fillStyle = '#EAE3D6';
+  tzCtx.fillRect(0, 0, sz, sz);
+  tzRCtx.fillStyle = '#585858'; // Honed glossy base
+  tzRCtx.fillRect(0, 0, sz, sz);
+  const chipPalette = ['#C8BCA6', '#8F8270', '#163635', '#A87943', '#D9D2C4', '#5A5044'];
+  const chipCount = highRes ? 2200 : 900;
+  for (let i = 0; i < chipCount; i++) {
+    const color = chipPalette[Math.floor(rand() * chipPalette.length)]!;
+    tzCtx.fillStyle = color;
+    const cx = rand() * sz;
+    const cy = rand() * sz;
+    const r = (highRes ? 2.4 : 1.4) + rand() * (highRes ? 6.5 : 4.2);
     tzCtx.beginPath();
     tzCtx.moveTo(cx, cy);
     tzCtx.lineTo(cx + r, cy + rand() * r);
-    tzCtx.lineTo(cx + rand() * r * 0.5, cy + r * 1.1);
+    tzCtx.lineTo(cx + rand() * r * 0.5, cy + r * 1.15);
     tzCtx.closePath();
     tzCtx.fill();
+
+    // Slightly glossier quartz/marble chips
+    tzRCtx.fillStyle = rand() > 0.5 ? '#3E3E3E' : '#6A6A6A';
+    tzRCtx.fillRect(cx, cy, r * 0.6, r * 0.6);
   }
-  // Brass divider inlay lines
-  tzCtx.strokeStyle = 'rgba(158, 112, 58, 0.55)';
-  tzCtx.lineWidth = 2;
-  tzCtx.strokeRect(1, 1, 510, 510);
+  // Precision brass divider grid
+  tzCtx.strokeStyle = 'rgba(158, 112, 58, 0.72)';
+  tzCtx.lineWidth = highRes ? 4 : 2;
+  tzCtx.strokeRect(2, 2, sz - 4, sz - 4);
   tzCtx.beginPath();
-  tzCtx.moveTo(256, 0);
-  tzCtx.lineTo(256, 512);
-  tzCtx.moveTo(0, 256);
-  tzCtx.lineTo(512, 256);
+  tzCtx.moveTo(sz / 2, 0);
+  tzCtx.lineTo(sz / 2, sz);
+  tzCtx.moveTo(0, sz / 2);
+  tzCtx.lineTo(sz, sz / 2);
   tzCtx.stroke();
   const terrazzoMap = new THREE.CanvasTexture(tzC);
   terrazzoMap.wrapS = terrazzoMap.wrapT = THREE.RepeatWrapping;
   terrazzoMap.repeat.set(3, 2);
   terrazzoMap.colorSpace = THREE.SRGBColorSpace;
+  terrazzoMap.anisotropy = aniso;
+  const terrazzoRough = new THREE.CanvasTexture(tzRC);
+  terrazzoRough.wrapS = terrazzoRough.wrapT = THREE.RepeatWrapping;
+  terrazzoRough.repeat.set(3, 2);
+  terrazzoRough.colorSpace = THREE.NoColorSpace;
 
-  // 5. Water Ripple Bump Map
-  const [wtC, wtCtx] = makeCanvas(256, 256);
-  wtCtx.fillStyle = '#808080';
-  wtCtx.fillRect(0, 0, 256, 256);
-  for (let y = 0; y < 256; y += 2) {
-    for (let x = 0; x < 256; x += 4) {
-      const wave =
-        Math.sin((x / 256) * Math.PI * 6) * 30 +
-        Math.cos((y / 256) * Math.PI * 8 + x * 0.045) * 24;
-      const v = Math.max(0, Math.min(255, Math.round(128 + wave)));
-      wtCtx.fillStyle = `rgb(${v},${v},${v})`;
-      wtCtx.fillRect(x, y, 4, 2);
+  // === 6. Smooth Dual-Wave Reflecting Pool Normal Map ===
+  const [wtHC, wtHCtx] = makeCanvas(512, 512);
+  const img = wtHCtx.createImageData(512, 512);
+  for (let y = 0; y < 512; y++) {
+    for (let x = 0; x < 512; x++) {
+      const u = (x / 512) * Math.PI * 2;
+      const v = (y / 512) * Math.PI * 2;
+      const h =
+        Math.sin(u * 4 + v * 2) * 0.34 +
+        Math.cos(v * 5 - u * 3) * 0.28 +
+        Math.sin((u + v) * 7) * 0.16 +
+        Math.cos((u * 2 - v * 6)) * 0.12;
+      const val = Math.max(0, Math.min(255, Math.round(128 + h * 85)));
+      const idx = (y * 512 + x) * 4;
+      img.data[idx] = val;
+      img.data[idx + 1] = val;
+      img.data[idx + 2] = val;
+      img.data[idx + 3] = 255;
     }
   }
-  const waterBump = new THREE.CanvasTexture(wtC);
-  waterBump.wrapS = waterBump.wrapT = THREE.RepeatWrapping;
-  waterBump.repeat.set(3, 2);
+  wtHCtx.putImageData(img, 0, 0);
+  const waterNormal = heightCanvasToNormalTexture(wtHC, 0.85, 3, 2);
 
-  // 6. Campanile Clock Face
-  const [ckC, ckCtx] = makeCanvas(256, 256);
-  ckCtx.fillStyle = '#F4F0E8';
+  // === 7. High-Resolution Campanile Brass & Enamel Clock Face ===
+  const [ckC, ckCtx] = makeCanvas(512, 512);
+  ckCtx.fillStyle = '#F5F0E6';
   ckCtx.beginPath();
-  ckCtx.arc(128, 128, 124, 0, Math.PI * 2);
+  ckCtx.arc(256, 256, 248, 0, Math.PI * 2);
   ckCtx.fill();
   ckCtx.strokeStyle = '#9E703A';
-  ckCtx.lineWidth = 10;
+  ckCtx.lineWidth = 18;
   ckCtx.stroke();
-  for (let i = 0; i < 12; i++) {
-    const angle = (i / 12) * Math.PI * 2;
-    const inner = i % 3 === 0 ? 82 : 96;
+  ckCtx.strokeStyle = '#D6B07A';
+  ckCtx.lineWidth = 4;
+  ckCtx.beginPath();
+  ckCtx.arc(256, 256, 224, 0, Math.PI * 2);
+  ckCtx.stroke();
+  // 60 minute ticks
+  for (let i = 0; i < 60; i++) {
+    const angle = (i / 60) * Math.PI * 2;
+    const isHour = i % 5 === 0;
+    const isQuarter = i % 15 === 0;
+    const inner = isQuarter ? 168 : isHour ? 184 : 204;
     ckCtx.beginPath();
-    ckCtx.moveTo(128 + Math.cos(angle) * inner, 128 + Math.sin(angle) * inner);
-    ckCtx.lineTo(128 + Math.cos(angle) * 110, 128 + Math.sin(angle) * 110);
-    ckCtx.strokeStyle = i % 3 === 0 ? '#133433' : '#6A6256';
-    ckCtx.lineWidth = i % 3 === 0 ? 7 : 3.5;
+    ckCtx.moveTo(256 + Math.cos(angle) * inner, 256 + Math.sin(angle) * inner);
+    ckCtx.lineTo(256 + Math.cos(angle) * 218, 256 + Math.sin(angle) * 218);
+    ckCtx.strokeStyle = isQuarter ? '#133433' : isHour ? '#2B3A38' : '#8A8072';
+    ckCtx.lineWidth = isQuarter ? 12 : isHour ? 7 : 2.5;
     ckCtx.stroke();
   }
+  // Refined hands (set to 08:15 morning rush!)
   ckCtx.strokeStyle = '#133433';
   ckCtx.lineCap = 'round';
-  ckCtx.lineWidth = 8;
+  ckCtx.lineWidth = 14;
   ckCtx.beginPath();
-  ckCtx.moveTo(128, 128);
-  ckCtx.lineTo(128 - 44, 128 - 22);
+  ckCtx.moveTo(256, 256);
+  ckCtx.lineTo(256 - 92, 256 - 48);
   ckCtx.stroke();
-  ckCtx.lineWidth = 5;
+  ckCtx.lineWidth = 9;
   ckCtx.beginPath();
-  ckCtx.moveTo(128, 128);
-  ckCtx.lineTo(128 + 68, 128);
+  ckCtx.moveTo(256, 256);
+  ckCtx.lineTo(256 + 148, 256);
   ckCtx.stroke();
   ckCtx.fillStyle = '#9E703A';
   ckCtx.beginPath();
-  ckCtx.arc(128, 128, 9, 0, Math.PI * 2);
+  ckCtx.arc(256, 256, 18, 0, Math.PI * 2);
   ckCtx.fill();
   const clockFaceMap = new THREE.CanvasTexture(ckC);
   clockFaceMap.colorSpace = THREE.SRGBColorSpace;
+  clockFaceMap.anisotropy = aniso;
 
   return {
     travertineMap,
-    travertineBump,
+    travertineNormal,
     travertineRough,
+    concreteMap,
+    concreteNormal,
     paverMap,
-    paverBump,
+    paverNormal,
+    paverRough,
     timberMap,
+    timberNormal,
     terrazzoMap,
-    waterBump,
+    terrazzoRough,
+    waterNormal,
     clockFaceMap,
     dispose: () => {
       travertineMap.dispose();
-      travertineBump.dispose();
+      travertineNormal.dispose();
       travertineRough.dispose();
+      concreteMap.dispose();
+      concreteNormal.dispose();
       paverMap.dispose();
-      paverBump.dispose();
+      paverNormal.dispose();
+      paverRough.dispose();
       timberMap.dispose();
+      timberNormal.dispose();
       terrazzoMap.dispose();
-      waterBump.dispose();
+      terrazzoRough.dispose();
+      waterNormal.dispose();
       clockFaceMap.dispose();
     },
   };

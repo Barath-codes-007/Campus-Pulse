@@ -14,32 +14,52 @@ export interface AuditInput {
   metadata?: Record<string, unknown>;
 }
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(canonicalize);
+  }
+  if (value && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalize((value as Record<string, unknown>)[key]);
+    }
+    return sorted;
+  }
+  return value;
+}
+
 function computeAuditHash(
   prevHash: string,
   entry: AuditInput & { createdAtIso: string }
 ): string {
-  const payload = JSON.stringify({
-    prevHash,
-    actorUserId: entry.actorUserId ?? null,
-    actorRole: entry.actorRole ?? null,
-    action: entry.action,
-    targetType: entry.targetType ?? null,
-    targetId: entry.targetId ?? null,
-    status: entry.status,
-    ipAddress: entry.ipAddress ?? null,
-    metadata: entry.metadata ?? {},
-    createdAtIso: entry.createdAtIso,
-  });
+  const payload = JSON.stringify(
+    canonicalize({
+      prevHash,
+      actorUserId: entry.actorUserId ?? null,
+      actorRole: entry.actorRole ?? null,
+      action: entry.action,
+      targetType: entry.targetType ?? null,
+      targetId: entry.targetId ?? null,
+      status: entry.status,
+      ipAddress: entry.ipAddress ?? null,
+      metadata: entry.metadata ?? {},
+      createdAtIso: entry.createdAtIso,
+    })
+  );
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
 export async function recordAuditInTx(client: DbClient, input: AuditInput): Promise<void> {
-  const lastRes = await client.query<{ record_hash: string }>(
-    'SELECT record_hash FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 1'
+  const lastRes = await client.query<{ record_hash: string; created_at: string | Date }>(
+    'SELECT record_hash, created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT 1'
   );
-  const prevHash = lastRes.rows[0]?.record_hash ?? 'GENESIS';
-  const createdAt = new Date();
-  const createdAtIso = createdAt.toISOString();
+  const lastRow = lastRes.rows[0];
+  const prevHash = lastRow?.record_hash ?? 'GENESIS';
+  const lastMs = lastRow
+    ? (lastRow.created_at instanceof Date ? lastRow.created_at.getTime() : new Date(lastRow.created_at).getTime())
+    : 0;
+  // Guarantee strictly monotonic timestamp ordering so same-millisecond events never scramble hash-chain order
+  const createdAtIso = new Date(Math.max(Date.now(), lastMs + 1)).toISOString();
   const recordHash = computeAuditHash(prevHash, { ...input, createdAtIso });
 
   await client.query(

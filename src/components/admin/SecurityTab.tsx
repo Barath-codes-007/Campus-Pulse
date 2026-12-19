@@ -1,13 +1,14 @@
 'use client';
 
 import React from 'react';
-import { ShieldCheck, ShieldAlert, KeyRound } from 'lucide-react';
+import { ShieldCheck, ShieldAlert, KeyRound, Fingerprint } from 'lucide-react';
 import { apiFetch } from '@/lib/client-api';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
+import { StudentVerificationSection } from './StudentVerificationSection';
 
 interface SecurityPayload {
   auditLogs: {
@@ -39,6 +40,7 @@ interface SecurityPayload {
 export function SecurityTab({ mfaEnabled, onRefreshAuth }: { mfaEnabled: boolean; onRefreshAuth: () => void }) {
   const { pushToast } = useToast();
   const [data, setData] = React.useState<SecurityPayload | null>(null);
+  const [subTab, setSubTab] = React.useState<'audit' | 'student_verification'>('audit');
   const [statusFilter, setStatusFilter] = React.useState('');
   const [mfaModal, setMfaModal] = React.useState(false);
   const [totpSecret, setTotpSecret] = React.useState('');
@@ -104,10 +106,10 @@ export function SecurityTab({ mfaEnabled, onRefreshAuth }: { mfaEnabled: boolean
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-2xl font-medium tracking-tight text-fg-primary">
-            Security Telemetry &amp; Audit Logs
+            Security &amp; Authentication
           </h2>
           <p className="text-sm text-fg-muted">
-            Tamper-resistant SHA-256 hash-chained audit trail and staff TOTP MFA controls
+            Tamper-resistant SHA-256 hash-chained audit trail, staff TOTP MFA, and student WebAuthn verification policies
           </p>
         </div>
         <Button
@@ -127,7 +129,36 @@ export function SecurityTab({ mfaEnabled, onRefreshAuth }: { mfaEnabled: boolean
         </Button>
       </div>
 
-      {data && (
+      {/* Sub-navigation: Audit Log vs Student Verification */}
+      <div className="inline-flex rounded-xl border border-border-subtle bg-bg-subtle/60 p-1">
+        <button
+          type="button"
+          onClick={() => setSubTab('audit')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${
+            subTab === 'audit'
+              ? 'bg-bg-surface text-fg-primary shadow-sm'
+              : 'text-fg-muted hover:text-fg-primary'
+          }`}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" /> Telemetry &amp; Audit Log
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('student_verification')}
+          className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors ${
+            subTab === 'student_verification'
+              ? 'bg-bg-surface text-fg-primary shadow-sm'
+              : 'text-fg-muted hover:text-fg-primary'
+          }`}
+        >
+          <Fingerprint className="h-3.5 w-3.5" /> Student Verification
+        </button>
+      </div>
+
+      {subTab === 'student_verification' ? (
+        <StudentVerificationSection />
+      ) : (
+        data && (
         <>
           <div className="grid gap-4 sm:grid-cols-3">
             <Card className="p-5">
@@ -257,7 +288,7 @@ export function SecurityTab({ mfaEnabled, onRefreshAuth }: { mfaEnabled: boolean
             </div>
           </Card>
         </>
-      )}
+      ))}
 
       <Modal
         open={mfaModal}

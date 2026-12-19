@@ -1,6 +1,13 @@
+import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { query, withTransaction } from '../db';
 import { recordAuditInTx } from '../audit';
 import { verifyAuthorizedNetwork } from '../network/ip-verifier';
+import {
+  hasActiveApprovedRecovery,
+  listStudentCredentials,
+  resolveEffectiveWebAuthnPolicy,
+  verifyAttendanceAssertionInTx,
+} from '../webauthn/service';
 import {
   evaluateAttendanceWindow,
   getEffectiveScheduleForClass,
@@ -20,6 +27,8 @@ export interface MarkAttendanceResult {
       status: string;
       markedAt: string;
       verificationMethod: string;
+      deviceVerificationMethod?: string;
+      webauthnUvVerified?: boolean;
     };
   };
 }
@@ -29,6 +38,7 @@ export async function markStudentAttendance(params: {
   clientIp: string;
   gatewayToken?: string | null;
   idempotencyKey?: string | null;
+  webauthnAssertion?: AuthenticationResponseJSON | null;
   now?: Date;
 }): Promise<MarkAttendanceResult> {
   const now = params.now ?? new Date();
@@ -206,6 +216,79 @@ export async function markStudentAttendance(params: {
       return { httpStatus: 409, body };
     }
 
+    // 5b. Server-enforced WebAuthn / FIDO2 device user verification (when enabled by policy)
+    const webauthnPolicy = await resolveEffectiveWebAuthnPolicy(student.class_id, client);
+    let deviceVerificationMethod: string = 'NOT_REQUIRED';
+    let webauthnCredentialRowId: string | null = null;
+    let webauthnUvVerified = false;
+
+    if (webauthnPolicy.enabled) {
+      if (params.webauthnAssertion) {
+        const assertionCheck = await verifyAttendanceAssertionInTx(client, {
+          userId: params.userId,
+          studentId: student.id,
+          response: params.webauthnAssertion,
+          requireUserVerification: webauthnPolicy.requireUserVerification,
+          clientIp: networkCheck.clientIp,
+        });
+        if (!assertionCheck.ok) {
+          return {
+            httpStatus: 403,
+            body: {
+              ok: false,
+              code: assertionCheck.code ?? 'WEBAUTHN_VERIFICATION_FAILED',
+              message: assertionCheck.message ?? 'Device user verification failed.',
+            },
+          };
+        }
+        deviceVerificationMethod = assertionCheck.method ?? 'WEBAUTHN_UP';
+        webauthnCredentialRowId = assertionCheck.credentialRowId ?? null;
+        webauthnUvVerified = Boolean(assertionCheck.uvVerified);
+      } else {
+        const recovery = webauthnPolicy.allowRecovery
+          ? await hasActiveApprovedRecovery(student.id, client)
+          : { approved: false };
+
+        if (recovery.approved) {
+          deviceVerificationMethod = 'ADMIN_RECOVERY_APPROVED';
+        } else {
+          const activeCreds = await listStudentCredentials(params.userId, false, client);
+          const mustVerifyNow =
+            activeCreds.length > 0 || webauthnPolicy.enrollmentMode === 'REQUIRED';
+
+          if (mustVerifyNow) {
+            await recordAuditInTx(client, {
+              actorUserId: params.userId,
+              actorRole: 'STUDENT',
+              action: 'WEBAUTHN_REQUIRED_MISSING',
+              targetType: 'student',
+              targetId: student.id,
+              status: 'BLOCKED',
+              ipAddress: networkCheck.clientIp,
+              metadata: {
+                activeCredentials: activeCreds.length,
+                enrollmentMode: webauthnPolicy.enrollmentMode,
+              },
+            });
+            return {
+              httpStatus: 403,
+              body: {
+                ok: false,
+                code:
+                  activeCreds.length === 0
+                    ? 'WEBAUTHN_ENROLLMENT_REQUIRED'
+                    : 'WEBAUTHN_ASSERTION_REQUIRED',
+                message:
+                  activeCreds.length === 0
+                    ? 'Device verification enrollment is required for your class before marking attendance. Enroll a passkey or request an approved recovery exception.'
+                    : 'Device user verification is required to confirm your attendance. Please complete the authenticator prompt.',
+              },
+            };
+          }
+        }
+      }
+    }
+
     // 6. Insert authoritative server-timestamped attendance record
     const targetStatus = windowEval.state === 'OPEN_LATE' ? 'LATE' : 'PRESENT';
     const gatewayJti =
@@ -221,8 +304,8 @@ export async function markStudentAttendance(params: {
       marked_at: string | Date;
     }>(
       `INSERT INTO attendance_records
-        (student_id, attendance_date, status, marked_at, source, client_ip, network_id, verification_method, gateway_attestation_jti, idempotency_key)
-       VALUES ($1, $2, $3, $4, 'STUDENT_SELF', $5, $6, $7, $8, $9)
+        (student_id, attendance_date, status, marked_at, source, client_ip, network_id, verification_method, gateway_attestation_jti, idempotency_key, device_verification_method, webauthn_credential_id, webauthn_uv_verified)
+       VALUES ($1, $2, $3, $4, 'STUDENT_SELF', $5, $6, $7, $8, $9, $10, $11, $12)
        ON CONFLICT (student_id, attendance_date) DO NOTHING
        RETURNING id, status, marked_at`,
       [
@@ -235,6 +318,9 @@ export async function markStudentAttendance(params: {
         networkCheck.verificationMethod,
         gatewayJti,
         params.idempotencyKey ?? null,
+        deviceVerificationMethod,
+        webauthnCredentialRowId,
+        webauthnUvVerified,
       ]
     );
 
@@ -268,6 +354,8 @@ export async function markStudentAttendance(params: {
         status: inserted.status,
         markedAt: markedAtIso,
         verificationMethod: networkCheck.verificationMethod,
+        deviceVerificationMethod,
+        webauthnUvVerified,
       },
     };
 
@@ -295,6 +383,8 @@ export async function markStudentAttendance(params: {
         recordedStatus: inserted.status,
         networkLabel: networkCheck.matchedNetworkLabel,
         verificationMethod: networkCheck.verificationMethod,
+        deviceVerificationMethod,
+        webauthnUvVerified,
       },
     });
 
