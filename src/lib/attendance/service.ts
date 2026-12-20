@@ -1,13 +1,11 @@
-import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { query, withTransaction } from '../db';
 import { recordAuditInTx } from '../audit';
 import { verifyAuthorizedNetwork } from '../network/ip-verifier';
 import {
-  hasActiveApprovedRecovery,
-  listStudentCredentials,
-  resolveEffectiveWebAuthnPolicy,
-  verifyAttendanceAssertionInTx,
-} from '../webauthn/service';
+  consumeVerifiedBiometricSessionInTx,
+  getBiometricPolicy,
+  hasActiveBiometricException,
+} from '../biometrics/service';
 import {
   evaluateAttendanceWindow,
   getEffectiveScheduleForClass,
@@ -27,8 +25,8 @@ export interface MarkAttendanceResult {
       status: string;
       markedAt: string;
       verificationMethod: string;
-      deviceVerificationMethod?: string;
-      webauthnUvVerified?: boolean;
+      biometricMethod?: string;
+      biometricProvider?: string | null;
     };
   };
 }
@@ -38,7 +36,9 @@ export async function markStudentAttendance(params: {
   clientIp: string;
   gatewayToken?: string | null;
   idempotencyKey?: string | null;
-  webauthnAssertion?: AuthenticationResponseJSON | null;
+  biometricTransactionId?: string | null;
+  faceTransactionId?: string | null;
+  fingerprintTransactionId?: string | null;
   now?: Date;
 }): Promise<MarkAttendanceResult> {
   const now = params.now ?? new Date();
@@ -216,76 +216,180 @@ export async function markStudentAttendance(params: {
       return { httpStatus: 409, body };
     }
 
-    // 5b. Server-enforced WebAuthn / FIDO2 device user verification (when enabled by policy)
-    const webauthnPolicy = await resolveEffectiveWebAuthnPolicy(student.class_id, client);
-    let deviceVerificationMethod: string = 'NOT_REQUIRED';
-    let webauthnCredentialRowId: string | null = null;
-    let webauthnUvVerified = false;
+    // 5b. Admin-controlled Biometric Policy Enforcement (Cases A, B, C, D)
+    //     Case A: Face enabled, Fingerprint disabled -> FACE verification required
+    //     Case B: Face disabled, Fingerprint enabled -> FINGERPRINT verification required
+    //     Case C: Both enabled -> BOTH FACE AND FINGERPRINT verification required
+    //     Case D: Both disabled -> Existing attendance rules (unless requireBiometricForAttendance set)
+    const bioPolicy = await getBiometricPolicy(client);
+    const faceRequired = bioPolicy.faceVerificationEnabled;
+    const fpRequired = bioPolicy.fingerprintVerificationEnabled;
+    const anyMethodRequired = faceRequired || fpRequired || bioPolicy.requireBiometricForAttendance;
 
-    if (webauthnPolicy.enabled) {
-      if (params.webauthnAssertion) {
-        const assertionCheck = await verifyAttendanceAssertionInTx(client, {
-          userId: params.userId,
-          studentId: student.id,
-          response: params.webauthnAssertion,
-          requireUserVerification: webauthnPolicy.requireUserVerification,
-          clientIp: networkCheck.clientIp,
-        });
-        if (!assertionCheck.ok) {
+    let biometricMethod: string = 'NOT_REQUIRED';
+    let biometricProvider: string | null = null;
+    let biometricTransactionId: string | null = params.biometricTransactionId ?? null;
+    let faceTransactionId: string | null = null;
+    let fingerprintTransactionId: string | null = null;
+
+    if (anyMethodRequired) {
+      const exception = bioPolicy.allowAlternativeVerification
+        ? await hasActiveBiometricException(student.id, client)
+        : { approved: false };
+
+      if (exception.approved) {
+        biometricMethod = 'ALTERNATIVE_EXCEPTION_APPROVED';
+      } else if (faceRequired && fpRequired) {
+        // Case C: BOTH required
+        const fTx = params.faceTransactionId ?? null;
+        const pTx = params.fingerprintTransactionId ?? null;
+        if (!fTx || !pTx) {
+          await recordAuditInTx(client, {
+            actorUserId: params.userId,
+            actorRole: 'STUDENT',
+            action: 'BIOMETRIC_BOTH_REQUIRED_MISSING',
+            targetType: 'student',
+            targetId: student.id,
+            status: 'BLOCKED',
+            ipAddress: networkCheck.clientIp,
+            metadata: { hasFace: Boolean(fTx), hasFingerprint: Boolean(pTx) },
+          });
           return {
             httpStatus: 403,
             body: {
               ok: false,
-              code: assertionCheck.code ?? 'WEBAUTHN_VERIFICATION_FAILED',
-              message: assertionCheck.message ?? 'Device user verification failed.',
+              code: 'BIOMETRIC_BOTH_REQUIRED',
+              message:
+                'Both face and fingerprint verification are required by school policy before attendance can be accepted.',
             },
           };
         }
-        deviceVerificationMethod = assertionCheck.method ?? 'WEBAUTHN_UP';
-        webauthnCredentialRowId = assertionCheck.credentialRowId ?? null;
-        webauthnUvVerified = Boolean(assertionCheck.uvVerified);
-      } else {
-        const recovery = webauthnPolicy.allowRecovery
-          ? await hasActiveApprovedRecovery(student.id, client)
-          : { approved: false };
-
-        if (recovery.approved) {
-          deviceVerificationMethod = 'ADMIN_RECOVERY_APPROVED';
-        } else {
-          const activeCreds = await listStudentCredentials(params.userId, false, client);
-          const mustVerifyNow =
-            activeCreds.length > 0 || webauthnPolicy.enrollmentMode === 'REQUIRED';
-
-          if (mustVerifyNow) {
-            await recordAuditInTx(client, {
-              actorUserId: params.userId,
-              actorRole: 'STUDENT',
-              action: 'WEBAUTHN_REQUIRED_MISSING',
-              targetType: 'student',
-              targetId: student.id,
-              status: 'BLOCKED',
-              ipAddress: networkCheck.clientIp,
-              metadata: {
-                activeCredentials: activeCreds.length,
-                enrollmentMode: webauthnPolicy.enrollmentMode,
-              },
-            });
-            return {
-              httpStatus: 403,
-              body: {
-                ok: false,
-                code:
-                  activeCreds.length === 0
-                    ? 'WEBAUTHN_ENROLLMENT_REQUIRED'
-                    : 'WEBAUTHN_ASSERTION_REQUIRED',
-                message:
-                  activeCreds.length === 0
-                    ? 'Device verification enrollment is required for your class before marking attendance. Enroll a passkey or request an approved recovery exception.'
-                    : 'Device user verification is required to confirm your attendance. Please complete the authenticator prompt.',
-              },
-            };
-          }
+        const fCheck = await consumeVerifiedBiometricSessionInTx(client, {
+          studentId: student.id,
+          userId: params.userId,
+          transactionId: fTx,
+          expectedMethod: 'FACE',
+          clientIp: networkCheck.clientIp,
+          now,
+        });
+        if (!fCheck.ok) {
+          return {
+            httpStatus: 403,
+            body: {
+              ok: false,
+              code: fCheck.code ?? 'FACE_VERIFICATION_FAILED',
+              message: fCheck.message ?? 'Face verification failed.',
+            },
+          };
         }
+        const pCheck = await consumeVerifiedBiometricSessionInTx(client, {
+          studentId: student.id,
+          userId: params.userId,
+          transactionId: pTx,
+          expectedMethod: 'FINGERPRINT',
+          clientIp: networkCheck.clientIp,
+          now,
+        });
+        if (!pCheck.ok) {
+          return {
+            httpStatus: 403,
+            body: {
+              ok: false,
+              code: pCheck.code ?? 'FINGERPRINT_VERIFICATION_FAILED',
+              message: pCheck.message ?? 'Fingerprint verification failed.',
+            },
+          };
+        }
+        faceTransactionId = fTx;
+        fingerprintTransactionId = pTx;
+        biometricTransactionId = fTx;
+        biometricMethod = 'PROVIDER_FACE_AND_FINGERPRINT';
+        biometricProvider = [fCheck.providerId, pCheck.providerId].filter(Boolean).join(',');
+      } else {
+        // Case A (FACE only), Case B (FINGERPRINT only), or legacy single-required
+        const expectedMethod = faceRequired ? 'FACE' : fpRequired ? 'FINGERPRINT' : undefined;
+        const candidateTx =
+          expectedMethod === 'FACE'
+            ? (params.faceTransactionId ?? params.biometricTransactionId ?? null)
+            : expectedMethod === 'FINGERPRINT'
+              ? (params.fingerprintTransactionId ?? params.biometricTransactionId ?? null)
+              : (params.biometricTransactionId ??
+                params.faceTransactionId ??
+                params.fingerprintTransactionId ??
+                null);
+
+        if (!candidateTx) {
+          await recordAuditInTx(client, {
+            actorUserId: params.userId,
+            actorRole: 'STUDENT',
+            action: 'BIOMETRIC_REQUIRED_MISSING',
+            targetType: 'student',
+            targetId: student.id,
+            status: 'BLOCKED',
+            ipAddress: networkCheck.clientIp,
+            metadata: { expectedMethod: expectedMethod ?? 'ANY' },
+          });
+          return {
+            httpStatus: 403,
+            body: {
+              ok: false,
+              code: 'BIOMETRIC_VERIFICATION_REQUIRED',
+              message: expectedMethod
+                ? `${expectedMethod === 'FACE' ? 'Face' : 'Fingerprint'} verification (or an approved audited exception) is required before attendance can be accepted.`
+                : 'Approved biometric identity verification (or an active non-biometric exception) is required before attendance can be accepted.',
+            },
+          };
+        }
+
+        const bioCheck = await consumeVerifiedBiometricSessionInTx(client, {
+          studentId: student.id,
+          userId: params.userId,
+          transactionId: candidateTx,
+          expectedMethod,
+          clientIp: networkCheck.clientIp,
+          now,
+        });
+        if (!bioCheck.ok) {
+          return {
+            httpStatus: 403,
+            body: {
+              ok: false,
+              code: bioCheck.code ?? 'BIOMETRIC_VERIFICATION_FAILED',
+              message: bioCheck.message ?? 'Biometric identity verification failed.',
+            },
+          };
+        }
+        biometricMethod = bioCheck.method ?? 'PROVIDER_VERIFIED';
+        biometricProvider = bioCheck.providerId ?? null;
+        biometricTransactionId = candidateTx;
+        if (bioCheck.biometricMethod === 'FACE') faceTransactionId = candidateTx;
+        if (bioCheck.biometricMethod === 'FINGERPRINT') fingerprintTransactionId = candidateTx;
+      }
+    } else if (params.biometricTransactionId) {
+      // Optional verification supplied even when Case D (both disabled)
+      const bioCheck = await consumeVerifiedBiometricSessionInTx(client, {
+        studentId: student.id,
+        userId: params.userId,
+        transactionId: params.biometricTransactionId,
+        clientIp: networkCheck.clientIp,
+        now,
+      });
+      if (!bioCheck.ok) {
+        return {
+          httpStatus: 403,
+          body: {
+            ok: false,
+            code: bioCheck.code ?? 'BIOMETRIC_VERIFICATION_FAILED',
+            message: bioCheck.message ?? 'Biometric identity verification failed.',
+          },
+        };
+      }
+      biometricMethod = bioCheck.method ?? 'PROVIDER_VERIFIED';
+      biometricProvider = bioCheck.providerId ?? null;
+      biometricTransactionId = params.biometricTransactionId;
+      if (bioCheck.biometricMethod === 'FACE') faceTransactionId = params.biometricTransactionId;
+      if (bioCheck.biometricMethod === 'FINGERPRINT') {
+        fingerprintTransactionId = params.biometricTransactionId;
       }
     }
 
@@ -304,8 +408,8 @@ export async function markStudentAttendance(params: {
       marked_at: string | Date;
     }>(
       `INSERT INTO attendance_records
-        (student_id, attendance_date, status, marked_at, source, client_ip, network_id, verification_method, gateway_attestation_jti, idempotency_key, device_verification_method, webauthn_credential_id, webauthn_uv_verified)
-       VALUES ($1, $2, $3, $4, 'STUDENT_SELF', $5, $6, $7, $8, $9, $10, $11, $12)
+        (student_id, attendance_date, status, marked_at, source, client_ip, network_id, verification_method, gateway_attestation_jti, idempotency_key, biometric_method, biometric_provider, biometric_transaction_id, face_transaction_id, fingerprint_transaction_id)
+       VALUES ($1, $2, $3, $4, 'STUDENT_SELF', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
        ON CONFLICT (student_id, attendance_date) DO NOTHING
        RETURNING id, status, marked_at`,
       [
@@ -318,9 +422,11 @@ export async function markStudentAttendance(params: {
         networkCheck.verificationMethod,
         gatewayJti,
         params.idempotencyKey ?? null,
-        deviceVerificationMethod,
-        webauthnCredentialRowId,
-        webauthnUvVerified,
+        biometricMethod,
+        biometricProvider,
+        biometricTransactionId,
+        faceTransactionId,
+        fingerprintTransactionId,
       ]
     );
 
@@ -354,8 +460,8 @@ export async function markStudentAttendance(params: {
         status: inserted.status,
         markedAt: markedAtIso,
         verificationMethod: networkCheck.verificationMethod,
-        deviceVerificationMethod,
-        webauthnUvVerified,
+        biometricMethod,
+        biometricProvider,
       },
     };
 
@@ -383,8 +489,8 @@ export async function markStudentAttendance(params: {
         recordedStatus: inserted.status,
         networkLabel: networkCheck.matchedNetworkLabel,
         verificationMethod: networkCheck.verificationMethod,
-        deviceVerificationMethod,
-        webauthnUvVerified,
+        biometricMethod,
+        biometricProvider,
       },
     });
 

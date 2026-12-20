@@ -20,15 +20,13 @@ import {
   Fingerprint,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/client-api';
-import {
-  formatWebAuthnError,
-  performPasskeyAuthentication,
-} from '@/lib/webauthn/client';
+import { BiometricVerificationModal } from '@/components/student/BiometricVerificationModal';
 import type {
-  AuthenticationResponseJSON,
-  PublicKeyCredentialRequestOptionsJSON,
-} from '@simplewebauthn/browser';
-import { DeviceVerificationModal } from '@/components/student/DeviceVerificationModal';
+  BiometricConsentRecord,
+  BiometricMethod,
+  BiometricPolicy,
+  BiometricProviderDescriptor,
+} from '@/lib/biometrics/types';
 import { LoginView } from '@/components/auth/LoginView';
 import { StatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -75,16 +73,12 @@ interface StudentDashboardData {
     trustLevel: string;
     reason: string;
   };
-  deviceVerification?: {
-    policy: {
-      enabled: boolean;
-      requireUserVerification: boolean;
-      enrollmentMode: 'OPTIONAL' | 'RECOMMENDED' | 'REQUIRED';
-      allowRecovery: boolean;
-      requireConsent: boolean;
-    };
-    activeCredentialCount: number;
-    recoveryApproved: boolean;
+  biometricVerification?: {
+    policy: BiometricPolicy;
+    providers: BiometricProviderDescriptor[];
+    consents: BiometricConsentRecord[];
+    alternativeExceptionApproved: boolean;
+    availableActiveMethods: BiometricMethod[];
     verificationRequiredForMark: boolean;
   };
   monthlySummary: {
@@ -140,8 +134,8 @@ export default function StudentPortalPage() {
   const [notifOpen, setNotifOpen] = React.useState(false);
   const [leaveModalOpen, setLeaveModalOpen] = React.useState(false);
   const [pwModalOpen, setPwModalOpen] = React.useState(false);
-  const [deviceModalOpen, setDeviceModalOpen] = React.useState(false);
-  const [deviceModalTab, setDeviceModalTab] = React.useState<'devices' | 'recovery'>('devices');
+  const [bioModalOpen, setBioModalOpen] = React.useState(false);
+  const [bioModalTab, setBioModalTab] = React.useState<'methods' | 'consent' | 'alternative'>('methods');
   const [verifyStep, setVerifyStep] = React.useState<string | null>(null);
 
   // Leave Form
@@ -197,45 +191,13 @@ export default function StudentPortalPage() {
     setPendingIdempotencyKey(idempKey);
 
     try {
-      let webauthnAssertion: AuthenticationResponseJSON | undefined;
-
-      if (data?.deviceVerification?.verificationRequiredForMark) {
-        if (data.deviceVerification.activeCredentialCount === 0) {
-          setServerError(
-            'Your class requires device verification before check-in. Enroll a passkey or request an approved alternative below.'
-          );
-          setDeviceModalTab('devices');
-          setDeviceModalOpen(true);
-          return;
-        }
-
-        setVerifyStep('Preparing cryptographic challenge...');
-        const chRes = await apiFetch<{
-          ok: boolean;
-          code?: string;
-          message?: string;
-          options?: PublicKeyCredentialRequestOptionsJSON;
-        }>('/api/student/webauthn/authenticate', { method: 'POST' });
-
-        if (!chRes.ok || !chRes.data.options) {
-          setServerError(chRes.data.message ?? 'Could not initiate device verification.');
-          pushToast({
-            title: 'Verification required',
-            message: chRes.data.message ?? 'Unable to start device verification.',
-            tone: 'error',
-          });
-          return;
-        }
-
-        setVerifyStep('Confirm on your device...');
-        try {
-          webauthnAssertion = await performPasskeyAuthentication(chRes.data.options);
-        } catch (err) {
-          const msg = formatWebAuthnError(err);
-          setServerError(msg);
-          pushToast({ title: 'Device verification incomplete', message: msg, tone: 'error' });
-          return;
-        }
+      if (data?.biometricVerification?.verificationRequiredForMark) {
+        setServerError(
+          'Identity verification is required before attendance can be accepted. Open Identity Verification to select an approved face/fingerprint provider or request a non-biometric exception.'
+        );
+        setBioModalTab('methods');
+        setBioModalOpen(true);
+        return;
       }
 
       setVerifyStep('Recording attendance...');
@@ -248,7 +210,6 @@ export default function StudentPortalPage() {
         headers: { 'Idempotency-Key': idempKey },
         body: JSON.stringify({
           idempotencyKey: idempKey,
-          ...(webauthnAssertion ? { webauthnAssertion } : {}),
         }),
       });
 
@@ -396,24 +357,24 @@ export default function StudentPortalPage() {
     <div className="min-h-screen bg-bg-canvas pb-16 text-fg-primary">
       {/* Top App Bar */}
       <header className="sticky top-0 z-30 border-b border-border-subtle bg-bg-surface/90 backdrop-blur-md">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-4 py-3 sm:px-6">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
             <img
               src={data?.school.logoUrl ?? '/logo-mark.svg'}
               alt="School Logo"
-              className="h-9 w-9 shrink-0"
+              className="h-8 w-8 shrink-0 sm:h-9 sm:w-9"
             />
-            <div className="min-w-0">
-              <p className="truncate font-display text-base font-semibold leading-tight">
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-display text-sm font-semibold leading-tight sm:text-base">
                 {data?.school.name ?? 'Student Portal'}
               </p>
-              <p className="font-mono text-[11px] uppercase tracking-wider text-fg-muted">
+              <p className="truncate font-mono text-[10px] uppercase tracking-wider text-fg-muted sm:text-[11px]">
                 Student Portal &middot; AY {data?.school.academicYear}
               </p>
             </div>
           </div>
 
-          <div className="relative flex items-center gap-2">
+          <div className="relative flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={handleMarkNotificationsRead}
@@ -505,16 +466,11 @@ export default function StudentPortalPage() {
                     variant="secondary"
                     size="sm"
                     onClick={() => {
-                      setDeviceModalTab('devices');
-                      setDeviceModalOpen(true);
+                      setBioModalTab('methods');
+                      setBioModalOpen(true);
                     }}
                   >
-                    <Fingerprint className="h-4 w-4" /> Device Verification
-                    {data.deviceVerification && data.deviceVerification.activeCredentialCount > 0 && (
-                      <span className="ml-1 rounded-full bg-status-success/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-status-success">
-                        {data.deviceVerification.activeCredentialCount}
-                      </span>
-                    )}
+                    <Fingerprint className="h-4 w-4" /> Identity Verification
                   </Button>
                 </div>
               </Card>
@@ -621,39 +577,32 @@ export default function StudentPortalPage() {
                   </span>
                 </div>
 
-                {/* Device Verification (WebAuthn Passkey) Status */}
-                {data.deviceVerification && (
+                {/* Biometric Identity Verification Readiness Banner */}
+                {data.biometricVerification && (
                   <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border-subtle bg-bg-canvas px-4 py-3 text-xs">
                     <div className="flex items-center gap-2.5 text-fg-secondary">
                       <Fingerprint className="h-4 w-4 shrink-0 text-accent-bronze" />
                       <span>
-                        {data.deviceVerification.recoveryApproved
-                          ? 'Approved alternative verification exception active.'
-                          : data.deviceVerification.verificationRequiredForMark
-                            ? data.deviceVerification.activeCredentialCount > 0
-                              ? 'Device authentication (WebAuthn) will confirm your check-in.'
-                              : 'Enroll a platform passkey or request an approved alternative.'
-                            : data.deviceVerification.activeCredentialCount > 0
-                              ? `${data.deviceVerification.activeCredentialCount} device passkey enrolled.`
-                              : 'Optional: enroll a device passkey for stronger verification.'}
+                        {data.biometricVerification.alternativeExceptionApproved
+                          ? 'Approved non-biometric alternative verification exception active.'
+                          : data.biometricVerification.availableActiveMethods.length > 0
+                            ? `Active providers: ${data.biometricVerification.availableActiveMethods.join(' / ')} verification ready.`
+                            : 'Face & fingerprint providers are not yet activated — campus Wi-Fi verification governs check-in.'}
                       </span>
                     </div>
                     <button
                       type="button"
                       onClick={() => {
-                        setDeviceModalTab(
-                          data.deviceVerification?.verificationRequiredForMark &&
-                            data.deviceVerification.activeCredentialCount === 0
-                            ? 'devices'
-                            : 'recovery'
+                        setBioModalTab(
+                          data.biometricVerification?.alternativeExceptionApproved
+                            ? 'alternative'
+                            : 'methods'
                         );
-                        setDeviceModalOpen(true);
+                        setBioModalOpen(true);
                       }}
                       className="font-mono text-[11px] font-medium uppercase tracking-wider text-accent-bronze hover:underline"
                     >
-                      {data.deviceVerification.activeCredentialCount > 0
-                        ? 'Manage / Recovery'
-                        : 'Set up / Help'}
+                      Status / Consent / Help
                     </button>
                   </div>
                 )}
@@ -969,12 +918,12 @@ export default function StudentPortalPage() {
         </form>
       </Modal>
 
-      {/* Device Verification (WebAuthn Passkeys & Recovery) Modal */}
-      <DeviceVerificationModal
-        open={deviceModalOpen}
-        onClose={() => setDeviceModalOpen(false)}
+      {/* Biometric Verification Readiness, Consent & Alternative Modal */}
+      <BiometricVerificationModal
+        open={bioModalOpen}
+        onClose={() => setBioModalOpen(false)}
         onUpdated={() => loadDashboard(month)}
-        initialTab={deviceModalTab}
+        initialTab={bioModalTab}
       />
 
       {/* Change Password Modal */}

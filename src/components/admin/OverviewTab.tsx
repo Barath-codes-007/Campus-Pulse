@@ -9,7 +9,7 @@ import { Card, CardHeader } from '@/components/ui/Card';
 import { ClassComparisonBars, DailyTrendChart, type DailyTrendPoint } from '@/components/ui/Charts';
 import { Skeleton } from '@/components/ui/Feedback';
 import { useToast } from '@/components/ui/Toast';
-import { CampusIsometricSvg } from '@/components/illustrations/CampusIsometricSvg';
+import { AdminCampusExplorer } from '@/components/admin/AdminCampusExplorer';
 
 export interface OverviewPayload {
   school: { name: string; logoUrl: string; timezone: string; academicYear: string };
@@ -125,39 +125,34 @@ export function OverviewTab({
 
   return (
     <div className="space-y-6">
-      {/* Subtle Architectural Operations Header Band */}
-      <Card className="overflow-hidden border-border-strong/60">
-        <div className="grid items-center md:grid-cols-12">
-          <div className="space-y-2 p-6 md:col-span-8">
-            <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent-bronze">
-              {data.school.name} &middot; AY {data.school.academicYear}
-            </p>
-            <h2 className="font-display text-2xl font-medium tracking-tight text-fg-primary sm:text-3xl">
-              Daily Operations Overview
-            </h2>
-            <p className="text-sm text-fg-secondary">
-              School date <span className="font-mono tabular-nums text-fg-primary">{data.today}</span>{' '}
-              &middot; Timezone <span className="font-mono text-fg-primary">{data.school.timezone}</span>
-            </p>
-            <div className="flex flex-wrap items-center gap-2.5 pt-2">
-              <Button variant="secondary" size="sm" onClick={() => onNavigate('attendance')}>
-                Correct Attendance
-              </Button>
-              {(role === 'SUPER_ADMIN' || role === 'ADMIN') && (
-                <Button size="sm" loading={runningJob} onClick={handleRunCloseout}>
-                  <Play className="h-3.5 w-3.5" /> Run Close-out Job
-                </Button>
-              )}
-            </div>
-          </div>
-          <div className="hidden h-full border-l border-border-subtle bg-bg-canvas md:col-span-4 md:block">
-            <CampusIsometricSvg
-              beaconState={data.securityAlerts.length > 0 ? 'warning' : 'verified'}
-              className="h-full max-h-44 w-full object-cover"
-            />
-          </div>
+      {/* Enterprise Operations Header Band */}
+      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-border-subtle pb-4">
+        <div>
+          <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-accent-bronze">
+            {data.school.name} &middot; AY {data.school.academicYear}
+          </p>
+          <h2 className="mt-1 font-display text-2xl font-medium tracking-tight text-fg-primary sm:text-3xl">
+            Daily Operations Overview
+          </h2>
+          <p className="mt-0.5 text-sm text-fg-secondary">
+            School date <span className="font-mono tabular-nums text-fg-primary">{data.today}</span>{' '}
+            &middot; Timezone <span className="font-mono text-fg-primary">{data.school.timezone}</span>
+          </p>
         </div>
-      </Card>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button variant="secondary" size="sm" onClick={() => onNavigate('attendance')}>
+            Correct Attendance
+          </Button>
+          {(role === 'SUPER_ADMIN' || role === 'ADMIN') && (
+            <Button size="sm" loading={runningJob} onClick={handleRunCloseout}>
+              <Play className="h-3.5 w-3.5" /> Run Close-out Job
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* Interactive 3D Architectural Campus Explorer (replaces previous 2D SVG) */}
+      <AdminCampusExplorer data={data} role={role} onNavigate={onNavigate} />
 
       {/* KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">

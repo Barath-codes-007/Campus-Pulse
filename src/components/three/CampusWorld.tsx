@@ -69,61 +69,57 @@ function hermite(t: number): number {
 }
 
 /**
- * Generates a lightweight studio/sky PMREM environment map for physically accurate
- * reflections on bronze, glass, terrazzo, and reflecting pool water (zero CDN fetches).
+ * Generates a smooth equirectangular gradient sky + warm solar corona + horizon
+ * haze + architectural limestone ground bounce PMREM environment map for crisp,
+ * photographic reflections on glass, brushed bronze, terrazzo, and water.
  */
 function buildMoodEnvMap(pmrem: THREE.PMREMGenerator, moodId: MoodId): THREE.WebGLRenderTarget {
   const m = MOOD_PRESETS[moodId];
-  const envScene = new THREE.Scene();
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 256;
+  const ctx = c.getContext('2d')!;
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  const topHex = `#${m.skyTop.toString(16).padStart(6, '0')}`;
+  const horHex = `#${m.skyHorizon.toString(16).padStart(6, '0')}`;
+  const gndHex = `#${m.hemiGround.toString(16).padStart(6, '0')}`;
+  grad.addColorStop(0.0, topHex);
+  grad.addColorStop(0.38, horHex);
+  grad.addColorStop(0.51, horHex);
+  grad.addColorStop(0.58, gndHex);
+  grad.addColorStop(1.0, gndHex);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 256);
 
-  const domeGeo = new THREE.SphereGeometry(20, 16, 12);
-  const domeMat = new THREE.MeshBasicMaterial({
-    color: m.skyHorizon,
-    side: THREE.BackSide,
-  });
-  envScene.add(new THREE.Mesh(domeGeo, domeMat));
+  // Soft solar corona highlight for realistic grazing bronze & glass reflections
+  const sunDir = new THREE.Vector3(...m.sunPos).normalize();
+  const u = (Math.atan2(sunDir.z, sunDir.x) / (Math.PI * 2) + 0.5) * 512;
+  const v = (0.5 - Math.asin(Math.max(-1, Math.min(1, sunDir.y))) / Math.PI) * 256;
+  const sunGlowHex = `#${m.sunGlow.toString(16).padStart(6, '0')}`;
+  const rg = ctx.createRadialGradient(u, v, 2, u, v, 68);
+  rg.addColorStop(0.0, sunGlowHex);
+  rg.addColorStop(0.28, `${sunGlowHex}88`);
+  rg.addColorStop(1.0, `${sunGlowHex}00`);
+  ctx.fillStyle = rg;
+  ctx.fillRect(0, 0, 512, 256);
 
-  // Zenith cap
-  const topGeo = new THREE.SphereGeometry(19, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.48);
-  const topMat = new THREE.MeshBasicMaterial({ color: m.skyTop, side: THREE.BackSide });
-  envScene.add(new THREE.Mesh(topGeo, topMat));
-
-  // Warm sun bounce disc
-  const sunGeo = new THREE.SphereGeometry(2.6, 12, 8);
-  const sunMat = new THREE.MeshBasicMaterial({ color: m.sunGlow });
-  const sunMesh = new THREE.Mesh(sunGeo, sunMat);
-  sunMesh.position.set(...m.sunPos).normalize().multiplyScalar(14);
-  envScene.add(sunMesh);
-
-  // Ground bounce plane
-  const gndGeo = new THREE.CircleGeometry(18, 16);
-  const gndMat = new THREE.MeshBasicMaterial({ color: m.hemiGround, side: THREE.DoubleSide });
-  const gnd = new THREE.Mesh(gndGeo, gndMat);
-  gnd.rotation.x = Math.PI / 2;
-  gnd.position.y = -4;
-  envScene.add(gnd);
-
-  const rt = pmrem.fromScene(envScene, 0.035);
-  domeGeo.dispose();
-  domeMat.dispose();
-  topGeo.dispose();
-  topMat.dispose();
-  sunGeo.dispose();
-  sunMat.dispose();
-  gndGeo.dispose();
-  gndMat.dispose();
+  const tex = new THREE.CanvasTexture(c);
+  tex.mapping = THREE.EquirectangularReflectionMapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const rt = pmrem.fromEquirectangular(tex);
+  tex.dispose();
   return rt;
 }
 
 const AUTH_PRESET = {
-  pos: [17.0, 9.2, 20.5] as [number, number, number],
-  target: [0.6, 2.8, -1.2] as [number, number, number],
-  focalMm: 34,
+  pos: [24.0, 12.8, 28.0] as [number, number, number],
+  target: [3.2, 2.8, 0.5] as [number, number, number],
+  focalMm: 32,
 };
 const VIGNETTE_PRESET = {
-  pos: [14.5, 8.2, 16.5] as [number, number, number],
-  target: [1.5, 3.0, -1.2] as [number, number, number],
-  focalMm: 34,
+  pos: [20.0, 10.5, 22.5] as [number, number, number],
+  target: [3.0, 3.0, 0.0] as [number, number, number],
+  focalMm: 32,
 };
 
 export function CampusWorld({
@@ -241,8 +237,8 @@ export function CampusWorld({
       const smSize = highQuality ? 2048 : 1024;
       sunLight.shadow.mapSize.set(smSize, smSize);
       sunLight.shadow.camera.near = 2;
-      sunLight.shadow.camera.far = 85;
-      const d = 24;
+      sunLight.shadow.camera.far = 120;
+      const d = 44;
       sunLight.shadow.camera.left = -d;
       sunLight.shadow.camera.right = d;
       sunLight.shadow.camera.top = d;
@@ -542,6 +538,11 @@ export function CampusWorld({
       set.hashCurve.getPointAt(pktU, set.hashPacket.position);
 
       // Beacon semantic state sync
+      const activeZoneHighlight = orbitRef.current ? lastHovered : null;
+      for (const [id, mat] of set.zoneHighlights.entries()) {
+        const targetOp = id === activeZoneHighlight ? 0.55 : 0.0;
+        mat.opacity = THREE.MathUtils.lerp(mat.opacity, targetOp, Math.min(1, dt * 7));
+      }
       const targetBeacon = isHero
         ? getBeaconHex(lt < 0.5 ? chA.beacon : chB.beacon)
         : getBeaconHex(beaconRef.current);

@@ -85,6 +85,9 @@ export interface ProceduralTextureSet {
   terrazzoRough: THREE.CanvasTexture;
   waterNormal: THREE.CanvasTexture;
   clockFaceMap: THREE.CanvasTexture;
+  signagePlaqueMap: THREE.CanvasTexture;
+  asphaltMap: THREE.CanvasTexture;
+  asphaltNormal: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -160,14 +163,14 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
 
   const travertineMap = new THREE.CanvasTexture(trC);
   travertineMap.wrapS = travertineMap.wrapT = THREE.RepeatWrapping;
-  travertineMap.repeat.set(2, 1);
+  travertineMap.repeat.set(1, 1);
   travertineMap.colorSpace = THREE.SRGBColorSpace;
   travertineMap.anisotropy = aniso;
 
-  const travertineNormal = heightCanvasToNormalTexture(trHC, 2.4, 2, 1);
+  const travertineNormal = heightCanvasToNormalTexture(trHC, 2.2, 1, 1);
   const travertineRough = new THREE.CanvasTexture(trRC);
   travertineRough.wrapS = travertineRough.wrapT = THREE.RepeatWrapping;
-  travertineRough.repeat.set(2, 1);
+  travertineRough.repeat.set(1, 1);
   travertineRough.colorSpace = THREE.NoColorSpace;
   travertineRough.anisotropy = aniso;
 
@@ -204,10 +207,10 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
   }
   const concreteMap = new THREE.CanvasTexture(cnC);
   concreteMap.wrapS = concreteMap.wrapT = THREE.RepeatWrapping;
-  concreteMap.repeat.set(3, 1);
+  concreteMap.repeat.set(1, 1);
   concreteMap.colorSpace = THREE.SRGBColorSpace;
   concreteMap.anisotropy = aniso;
-  const concreteNormal = heightCanvasToNormalTexture(cnHC, 1.8, 3, 1);
+  const concreteNormal = heightCanvasToNormalTexture(cnHC, 1.8, 1, 1);
 
   // === 3. Courtyard Ashlar Basalt & Limestone Pavers (Albedo + Normal + Roughness) ===
   const [pvC, pvCtx] = makeCanvas(sz, sz);
@@ -244,13 +247,13 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
   }
   const paverMap = new THREE.CanvasTexture(pvC);
   paverMap.wrapS = paverMap.wrapT = THREE.RepeatWrapping;
-  paverMap.repeat.set(9, 8);
+  paverMap.repeat.set(1, 1);
   paverMap.colorSpace = THREE.SRGBColorSpace;
   paverMap.anisotropy = aniso;
-  const paverNormal = heightCanvasToNormalTexture(pvHC, 2.2, 9, 8);
+  const paverNormal = heightCanvasToNormalTexture(pvHC, 2.0, 1, 1);
   const paverRough = new THREE.CanvasTexture(pvRC);
   paverRough.wrapS = paverRough.wrapT = THREE.RepeatWrapping;
-  paverRough.repeat.set(9, 8);
+  paverRough.repeat.set(1, 1);
   paverRough.colorSpace = THREE.NoColorSpace;
 
   // === 4. Quarter-Sawn Warm Cedar / Oak Timber (Albedo + Normal) ===
@@ -312,12 +315,12 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
   tzCtx.stroke();
   const terrazzoMap = new THREE.CanvasTexture(tzC);
   terrazzoMap.wrapS = terrazzoMap.wrapT = THREE.RepeatWrapping;
-  terrazzoMap.repeat.set(3, 2);
+  terrazzoMap.repeat.set(1, 1);
   terrazzoMap.colorSpace = THREE.SRGBColorSpace;
   terrazzoMap.anisotropy = aniso;
   const terrazzoRough = new THREE.CanvasTexture(tzRC);
   terrazzoRough.wrapS = terrazzoRough.wrapT = THREE.RepeatWrapping;
-  terrazzoRough.repeat.set(3, 2);
+  terrazzoRough.repeat.set(1, 1);
   terrazzoRough.colorSpace = THREE.NoColorSpace;
 
   // === 6. Smooth Dual-Wave Reflecting Pool Normal Map ===
@@ -391,6 +394,54 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
   clockFaceMap.colorSpace = THREE.SRGBColorSpace;
   clockFaceMap.anisotropy = aniso;
 
+  // === 8. Campus Monument Signage Plaque (crisp architectural serif lettering) ===
+  const [sgC, sgCtx] = makeCanvas(1024, 448);
+  sgCtx.fillStyle = '#122626';
+  sgCtx.fillRect(0, 0, 1024, 448);
+  sgCtx.strokeStyle = '#C9A26B';
+  sgCtx.lineWidth = 8;
+  sgCtx.strokeRect(22, 22, 980, 404);
+  sgCtx.strokeStyle = 'rgba(201,162,107,0.35)';
+  sgCtx.lineWidth = 2;
+  sgCtx.strokeRect(36, 36, 952, 376);
+  sgCtx.fillStyle = '#D6B07A';
+  sgCtx.font = '600 26px "IBM Plex Mono", ui-monospace, monospace';
+  sgCtx.textAlign = 'center';
+  sgCtx.fillText('CAMPUSPULSE · MAIN QUADRANGLE', 512, 132);
+  sgCtx.fillStyle = '#F5F0E6';
+  sgCtx.font = '500 58px Georgia, serif';
+  sgCtx.fillText('Oakridge Academy', 512, 232);
+  sgCtx.fillStyle = '#BFC9C8';
+  sgCtx.font = '400 24px ui-sans-serif, system-ui, sans-serif';
+  sgCtx.fillText('ACADEMIC PAVILION  ·  RECEPTION  ·  ADMINISTRATION', 512, 326);
+  const signagePlaqueMap = new THREE.CanvasTexture(sgC);
+  signagePlaqueMap.colorSpace = THREE.SRGBColorSpace;
+  signagePlaqueMap.anisotropy = aniso;
+
+  // === 9. Honed Architectural Asphalt & Parking Court Lines ===
+  const [asC, asCtx] = makeCanvas(512, 512);
+  const [asHC, asHCtx] = makeCanvas(512, 512);
+  asCtx.fillStyle = '#383E42';
+  asCtx.fillRect(0, 0, 512, 512);
+  asHCtx.fillStyle = '#808080';
+  asHCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 6500; i++) {
+    const px = rand() * 512;
+    const py = rand() * 512;
+    const v = 42 + Math.floor(rand() * 34);
+    asCtx.fillStyle = `rgb(${v},${v + 3},${v + 6})`;
+    asCtx.fillRect(px, py, 2, 2);
+    const hv = 100 + Math.floor(rand() * 58);
+    asHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
+    asHCtx.fillRect(px, py, 2, 2);
+  }
+  const asphaltMap = new THREE.CanvasTexture(asC);
+  asphaltMap.wrapS = asphaltMap.wrapT = THREE.RepeatWrapping;
+  asphaltMap.repeat.set(1, 1);
+  asphaltMap.colorSpace = THREE.SRGBColorSpace;
+  asphaltMap.anisotropy = aniso;
+  const asphaltNormal = heightCanvasToNormalTexture(asHC, 1.35, 1, 1);
+
   return {
     travertineMap,
     travertineNormal,
@@ -406,6 +457,9 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
     terrazzoRough,
     waterNormal,
     clockFaceMap,
+    signagePlaqueMap,
+    asphaltMap,
+    asphaltNormal,
     dispose: () => {
       travertineMap.dispose();
       travertineNormal.dispose();
@@ -421,6 +475,9 @@ export function createCampusTextures(highRes = true): ProceduralTextureSet {
       terrazzoRough.dispose();
       waterNormal.dispose();
       clockFaceMap.dispose();
+      signagePlaqueMap.dispose();
+      asphaltMap.dispose();
+      asphaltNormal.dispose();
     },
   };
 }

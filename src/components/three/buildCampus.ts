@@ -41,43 +41,23 @@ export interface BuiltCampusSet {
   hashConduitMat: THREE.MeshStandardMaterial;
   kioskScreenMat: THREE.MeshStandardMaterial;
   interactiveMeshes: THREE.Mesh[];
+  zoneHighlights: Map<string, THREE.MeshBasicMaterial>;
   dispose: () => void;
 }
 
-function createBeveledSlab(
-  width: number,
-  depth: number,
-  height: number,
-  radius = 0.25,
-  bevelSize = 0.06
-): THREE.ExtrudeGeometry {
-  const hw = width / 2;
-  const hd = depth / 2;
-  const r = Math.min(radius, hw * 0.4, hd * 0.4);
-  const shape = new THREE.Shape();
-  shape.moveTo(-hw + r, -hd);
-  shape.lineTo(hw - r, -hd);
-  shape.quadraticCurveTo(hw, -hd, hw, -hd + r);
-  shape.lineTo(hw, hd - r);
-  shape.quadraticCurveTo(hw, hd, hw - r, hd);
-  shape.lineTo(-hw + r, hd);
-  shape.quadraticCurveTo(-hw, hd, -hw, hd - r);
-  shape.lineTo(-hw, -hd + r);
-  shape.quadraticCurveTo(-hw, -hd, -hw + r, -hd);
-
-  const geo = new THREE.ExtrudeGeometry(shape, {
-    depth: Math.max(0.02, height - bevelSize * 2),
-    bevelEnabled: true,
-    bevelSegments: 2,
-    steps: 1,
-    bevelSize,
-    bevelThickness: bevelSize,
-  });
-  geo.rotateX(-Math.PI / 2);
-  geo.center();
-  return geo;
-}
-
+/**
+ * Builds the photorealistic CampusPulse architectural set aligned 1:1 with
+ * `scripts/blender/build_campus_architecture.py` (exported to
+ * `/models/campus-hero-details.glb`):
+ *
+ *   - Main Academic Plinth:      x in [-15.5, +12.5], z in [-13.0, +9.0], top y = +0.44m
+ *   - Landscaped Green Buffer:   x in [+12.5, +17.5], y = 0.00m (5.0m clear separation!)
+ *   - Dedicated Outdoor Parking: x in [+17.5, +35.5], z in [-5.0, +15.0], top y = +0.03m
+ *   - Campus Access Avenue:      x in [-28.0, +46.0], z in [+15.0, +21.5], top y = +0.02m
+ *
+ * All GLB materials named `CP_*` are automatically upgraded with crisp 1024px
+ * sRGB albedo + linear normal & roughness PBR maps at runtime.
+ */
 export function buildCampusSet(
   scene: THREE.Scene,
   enableShadows: boolean,
@@ -98,34 +78,34 @@ export function buildCampusSet(
 
   // === ATMOSPHERIC SKY DOME ===
   const skyMat = trackMat(createSkyDomeMaterial());
-  const skyMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(135, 36, 24)), skyMat);
+  const skyMesh = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(180, 40, 28)), skyMat);
   scene.add(skyMesh);
 
-  // === PHYSICALLY BASED MATERIALS (proper sRGB albedo + linear normal & roughness) ===
+  // === PHYSICALLY BASED MATERIALS (sRGB albedo + linear normal/roughness) ===
   const travertineMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.travertineMap,
       normalMap: textures.travertineNormal,
       normalScale: new THREE.Vector2(0.85, 0.85),
       roughnessMap: textures.travertineRough,
-      roughness: 0.84,
-      metalness: 0.03,
+      roughness: 0.82,
+      metalness: 0.02,
     })
   );
   const concreteMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.concreteMap,
       normalMap: textures.concreteNormal,
-      normalScale: new THREE.Vector2(0.65, 0.65),
-      roughness: 0.9,
-      metalness: 0.04,
+      normalScale: new THREE.Vector2(0.7, 0.7),
+      roughness: 0.88,
+      metalness: 0.03,
     })
   );
   const plinthStoneMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.concreteMap,
       normalMap: textures.concreteNormal,
-      normalScale: new THREE.Vector2(0.5, 0.5),
+      normalScale: new THREE.Vector2(0.55, 0.55),
       color: 0xd8d0c1,
       roughness: 0.86,
       metalness: 0.03,
@@ -137,7 +117,7 @@ export function buildCampusSet(
       normalMap: textures.paverNormal,
       normalScale: new THREE.Vector2(0.95, 0.95),
       roughnessMap: textures.paverRough,
-      roughness: 0.82,
+      roughness: 0.80,
       metalness: 0.04,
     })
   );
@@ -145,81 +125,129 @@ export function buildCampusSet(
     new THREE.MeshStandardMaterial({
       map: textures.terrazzoMap,
       roughnessMap: textures.terrazzoRough,
-      roughness: 0.24,
-      metalness: 0.09,
+      roughness: 0.22,
+      metalness: 0.08,
     })
   );
   const bronzeMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x9b703d,
-      roughness: 0.28,
-      metalness: 0.86,
+      roughness: 0.26,
+      metalness: 0.88,
     })
   );
   const darkMetalMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0x132c2b,
+      color: 0x132625,
       roughness: 0.34,
-      metalness: 0.68,
+      metalness: 0.72,
     })
   );
   const timberMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.timberMap,
       normalMap: textures.timberNormal,
-      normalScale: new THREE.Vector2(0.6, 0.6),
-      roughness: 0.64,
-      metalness: 0.04,
+      normalScale: new THREE.Vector2(0.65, 0.65),
+      roughness: 0.60,
+      metalness: 0.03,
+    })
+  );
+  const asphaltMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.asphaltMap,
+      normalMap: textures.asphaltNormal,
+      normalScale: new THREE.Vector2(0.9, 0.9),
+      roughness: 0.90,
+      metalness: 0.02,
     })
   );
   const glassMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x1b3f44,
-      roughness: 0.07,
-      metalness: 0.14,
+      color: 0x1c4146,
+      roughness: 0.05,
+      metalness: 0.12,
       transparent: true,
-      opacity: 0.4,
+      opacity: 0.38,
       reflectivity: 1.0,
-      clearcoat: 0.85,
-      clearcoatRoughness: 0.08,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.06,
+      ior: 1.52,
       emissive: 0xffd7a0,
-      emissiveIntensity: 0.14,
+      emissiveIntensity: 0.12,
       side: THREE.DoubleSide,
     })
   );
   const poolWaterMat = trackMat(
     new THREE.MeshPhysicalMaterial({
-      color: 0x0b2528,
-      roughness: 0.06,
-      metalness: 0.78,
+      color: 0x0b282b,
+      roughness: 0.05,
+      metalness: 0.72,
       clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
+      clearcoatRoughness: 0.04,
       normalMap: textures.waterNormal,
-      normalScale: new THREE.Vector2(0.32, 0.32),
+      normalScale: new THREE.Vector2(0.28, 0.28),
     })
   );
   const terrainMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xd2c8b2, roughness: 0.96, metalness: 0.0 })
+    new THREE.MeshStandardMaterial({ color: 0x8ea07f, roughness: 0.96, metalness: 0.0 })
   );
-  const hedgeMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x2a4e3d, roughness: 0.9 }));
-  const cypressMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x284738, roughness: 0.88 }));
-  const foliageDarkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x264b3b, roughness: 0.86 }));
-  const foliageLightMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x456e57, roughness: 0.84 }));
-  const trunkMat = trackMat(new THREE.MeshStandardMaterial({ color: 0x564232, roughness: 0.92 }));
+  const grassMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x456043, roughness: 0.95, metalness: 0.0 })
+  );
+  const hedgeMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x2c4f3a, roughness: 0.90, metalness: 0.0 })
+  );
+  const roofMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.asphaltMap,
+      normalMap: textures.asphaltNormal,
+      normalScale: new THREE.Vector2(0.55, 0.55),
+      color: 0x9b978f,
+      roughness: 0.96,
+      metalness: 0.0,
+    })
+  );
+  const roadPaintMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0xece7dc, roughness: 0.74, metalness: 0.0 })
+  );
+  const adaBlueMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x1e60a8, roughness: 0.68, metalness: 0.0 })
+  );
+  const barkMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x4f3a2a, roughness: 0.92, metalness: 0.0 })
+  );
+  const leafDarkMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x254735, roughness: 0.84, metalness: 0.0 })
+  );
+  const leafLightMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x40684c, roughness: 0.80, metalness: 0.0 })
+  );
+  const soilMat = trackMat(
+    new THREE.MeshStandardMaterial({ color: 0x35281f, roughness: 0.96, metalness: 0.0 })
+  );
   const clockMat = trackMat(
     new THREE.MeshStandardMaterial({
       map: textures.clockFaceMap,
-      roughness: 0.42,
+      roughness: 0.4,
       metalness: 0.12,
       emissive: 0xfff3dc,
-      emissiveIntensity: 0.12,
+      emissiveIntensity: 0.14,
+    })
+  );
+  const signageMat = trackMat(
+    new THREE.MeshStandardMaterial({
+      map: textures.signagePlaqueMap,
+      roughness: 0.36,
+      metalness: 0.12,
+      emissive: 0xffe4b8,
+      emissiveIntensity: 0.08,
     })
   );
   const beaconCoreMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x10b981,
       emissive: 0x10b981,
-      emissiveIntensity: 1.45,
+      emissiveIntensity: 1.35,
       roughness: 0.16,
       metalness: 0.14,
     })
@@ -228,7 +256,7 @@ export function buildCampusSet(
     new THREE.MeshBasicMaterial({
       color: 0x10b981,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.42,
       side: THREE.DoubleSide,
     })
   );
@@ -236,139 +264,92 @@ export function buildCampusSet(
     new THREE.MeshBasicMaterial({
       color: 0x10b981,
       transparent: true,
-      opacity: 0.28,
+      opacity: 0.24,
     })
   );
   const bollardGlowMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: 0xffd599,
+      color: 0xffd799,
       emissive: 0xffb85c,
       emissiveIntensity: 0.45,
-      roughness: 0.25,
+      roughness: 0.22,
     })
   );
   const coveLightMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xffe8c2,
       emissive: 0xffc878,
-      emissiveIntensity: 0.55,
-      roughness: 0.3,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
     })
   );
   const pendantMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xfff3d9,
       emissive: 0xffca7a,
-      emissiveIntensity: 1.5,
-      roughness: 0.2,
+      emissiveIntensity: 1.4,
+      roughness: 0.18,
     })
   );
   const kioskScreenMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0x10b981,
       emissive: 0x10b981,
-      emissiveIntensity: 1.15,
-      roughness: 0.18,
+      emissiveIntensity: 1.0,
+      roughness: 0.2,
     })
   );
   const wireframeMat = trackMat(
-    new THREE.LineBasicMaterial({
-      color: 0xd6b07a,
-      transparent: true,
-      opacity: 0.0,
-    })
+    new THREE.LineBasicMaterial({ color: 0xd6b07a, transparent: true, opacity: 0.0 })
   );
   const blueprintMat = trackMat(createBlueprintGridMaterial());
 
-  // Localized architectural lighting
-  const beaconPointLight = new THREE.PointLight(0x10b981, 2.6, 20);
-  beaconPointLight.position.set(6.2, 8.8, -2.6);
-  scene.add(beaconPointLight);
-
-  const atriumGlowLight = new THREE.PointLight(0xffcf8f, 1.8, 18);
-  atriumGlowLight.position.set(-1.2, 2.8, -2.2);
-  scene.add(atriumGlowLight);
-
-  const campus = new THREE.Group();
-  scene.add(campus);
-
-  const wireframeGroup = new THREE.Group();
-  campus.add(wireframeGroup);
-
-  const addBox = (
-    w: number,
-    h: number,
-    d: number,
-    mat: THREE.Material,
-    x: number,
-    y: number,
-    z: number,
-    cast = true,
-    receive = true,
-    parent: THREE.Object3D = campus,
-    wireframeOverlay = false
-  ) => {
-    const geo = trackGeo(new THREE.BoxGeometry(w, h, d));
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = cast && enableShadows;
-    m.receiveShadow = receive && enableShadows;
-    parent.add(m);
-    if (wireframeOverlay) {
-      const edges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(geo)), wireframeMat);
-      edges.position.copy(m.position);
-      edges.scale.setScalar(1.005);
-      wireframeGroup.add(edges);
-    }
-    return m;
+  // Map Blender material names -> upgraded Three.js PBR materials
+  const materialUpgradeMap: Record<string, THREE.Material> = {
+    CP_Travertine: travertineMat,
+    CP_Concrete: concreteMat,
+    CP_Paver: paverMat,
+    CP_Terrazzo: terrazzoMat,
+    CP_Timber: timberMat,
+    CP_Bronze: bronzeMat,
+    CP_DarkMetal: darkMetalMat,
+    CP_Glass: glassMat,
+    CP_Asphalt: asphaltMat,
+    CP_RoadPaint: roadPaintMat,
+    CP_AdaBlue: adaBlueMat,
+    CP_Grass: grassMat,
+    CP_Hedge: hedgeMat,
+    CP_Soil: soilMat,
+    CP_Bark: barkMat,
+    CP_LeafDark: leafDarkMat,
+    CP_LeafLight: leafLightMat,
+    CP_WarmGlow: bollardGlowMat,
+    CP_RoofGravel: roofMat,
   };
 
-  const addSlab = (
-    w: number,
-    d: number,
-    h: number,
-    mat: THREE.Material,
-    x: number,
-    y: number,
-    z: number,
-    radius = 0.25,
-    wireframeOverlay = false
-  ) => {
-    const geo = trackGeo(createBeveledSlab(w, d, h, radius, 0.055));
-    const m = new THREE.Mesh(geo, mat);
-    m.position.set(x, y, z);
-    m.castShadow = enableShadows;
-    m.receiveShadow = enableShadows;
-    campus.add(m);
-    if (wireframeOverlay) {
-      const edges = new THREE.LineSegments(trackGeo(new THREE.EdgesGeometry(geo)), wireframeMat);
-      edges.position.copy(m.position);
-      edges.scale.setScalar(1.004);
-      wireframeGroup.add(edges);
-    }
-    return m;
-  };
-
-  // === SURROUNDING PARKLAND TERRAIN & DISTANT CYPRESS GROVE ===
-  const terrainGeo = trackGeo(new THREE.PlaneGeometry(210, 210, 56, 56));
+  // === SURROUNDING ROLLING ESTATE TERRAIN (kept strictly below grade inside campus/parking footprint!) ===
+  const terrainGeo = trackGeo(new THREE.PlaneGeometry(260, 260, 64, 64));
   terrainGeo.rotateX(-Math.PI / 2);
   const posAttr = terrainGeo.attributes.position!;
   for (let i = 0; i < posAttr.count; i++) {
     const vx = posAttr.getX(i);
     const vz = posAttr.getZ(i);
-    const dist = Math.hypot(vx, vz + 1);
-    if (dist > 22) {
-      const hillFactor = Math.min(1, (dist - 22) / 38);
+    // Keep flat apron under campus plinth [-22..46, -18..26]
+    const dx = Math.max(0, Math.abs(vx - 10) - 38);
+    const dz = Math.max(0, Math.abs(vz - 4) - 24);
+    const edgeDist = Math.hypot(dx, dz);
+    if (edgeDist > 0) {
+      const hill = Math.min(1, edgeDist / 48);
       const y =
-        (Math.sin(vx * 0.062) * 2.4 +
-          Math.cos(vz * 0.052 + vx * 0.028) * 2.9 +
-          Math.sin(dist * 0.085) * 1.2) *
-        hillFactor *
-        hillFactor +
-        hillFactor * 2.2;
-      posAttr.setY(i, y - 0.52);
+        (Math.sin(vx * 0.045) * 3.0 +
+          Math.cos(vz * 0.04 + vx * 0.02) * 3.6 +
+          Math.sin(edgeDist * 0.07) * 1.4) *
+          hill *
+          hill +
+        hill * 2.4;
+      posAttr.setY(i, y - 0.14);
     } else {
-      posAttr.setY(i, -0.52);
+      posAttr.setY(i, -0.14);
     }
   }
   terrainGeo.computeVertexNormals();
@@ -376,134 +357,44 @@ export function buildCampusSet(
   terrain.receiveShadow = enableShadows;
   scene.add(terrain);
 
-  // Instanced distant organic olive/cypress trees ringing the estate hills (no pointy cones!)
-  const cypressGeo = trackGeo(new THREE.IcosahedronGeometry(1.1, 1));
-  cypressGeo.scale(0.85, 1.55, 0.85);
-  cypressGeo.translate(0, 1.5, 0);
-  const cypressCount = highQuality ? 42 : 20;
-  const cypressInst = new THREE.InstancedMesh(cypressGeo, cypressMat, cypressCount);
-  cypressInst.castShadow = false;
-  cypressInst.receiveShadow = enableShadows;
-  const dummy = new THREE.Object3D();
-  for (let i = 0; i < cypressCount; i++) {
-    const angle = (i / cypressCount) * Math.PI * 2 + Math.sin(i * 3.1) * 0.14;
-    const rad = 28 + (i % 5) * 5.2;
-    const cx = Math.cos(angle) * rad;
-    const cz = Math.sin(angle) * rad - 2;
-    const hillFactor = Math.min(1, Math.max(0, (Math.hypot(cx, cz + 1) - 22) / 38));
-    const groundY =
-      (Math.sin(cx * 0.062) * 2.4 +
-        Math.cos(cz * 0.052 + cx * 0.028) * 2.9 +
-        Math.sin(Math.hypot(cx, cz + 1) * 0.085) * 1.2) *
-        hillFactor *
-        hillFactor +
-      hillFactor * 2.2 -
-      0.55;
-    const sc = 0.85 + (i % 4) * 0.28;
-    dummy.position.set(cx, groundY, cz);
-    dummy.scale.set(sc * 0.95, sc, sc * 0.95);
-    dummy.rotation.set(0, i * 0.7, 0);
-    dummy.updateMatrix();
-    cypressInst.setMatrixAt(i, dummy.matrix);
-  }
-  cypressInst.instanceMatrix.needsUpdate = true;
-  scene.add(cypressInst);
+  const campus = new THREE.Group();
+  scene.add(campus);
 
-  // Subtle architectural blueprint drafting grid plane hovering on the courtyard plinth
-  const blueprintPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(46, 42)), blueprintMat);
+  // Subtle architectural blueprint drafting grid plane hovering on the main courtyard plinth
+  const blueprintPlane = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(48, 38)), blueprintMat);
   blueprintPlane.rotation.x = -Math.PI / 2;
-  blueprintPlane.position.set(0, 0.175, -0.5);
+  blueprintPlane.position.set(-1.5, 0.455, -2.0);
   campus.add(blueprintPlane);
 
-  // === STEPPED CAMPUS PLINTH & PERIMETER ===
-  addSlab(27.6, 22.4, 0.56, plinthStoneMat, 0, -0.27, -0.8, 0.6);
-  addSlab(25.2, 19.8, 0.16, paverMat, 0, 0.06, -0.6, 0.4, true);
+  // === DYNAMIC ARCHITECTURAL ELEMENTS MATCHED TO BLENDER COORDINATES ===
+  // Thin crisp campus security perimeter glow edge around MAIN PLINTH (x: [-15.5, 12.5], z: [-13.0, 9.0])
+  const pW = 26.8;
+  const pD = 20.8;
+  const pY = 0.452;
+  const addStrip = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+    const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), mat);
+    m.position.set(x, y, z);
+    campus.add(m);
+    return m;
+  };
+  addStrip(pW, 0.018, 0.07, perimeterMat, -1.5, pY, -2.0 + pD / 2);
+  addStrip(pW, 0.018, 0.07, perimeterMat, -1.5, pY, -2.0 - pD / 2);
+  addStrip(0.07, 0.018, pD, perimeterMat, -1.5 - pW / 2, pY, -2.0);
+  addStrip(0.07, 0.018, pD, perimeterMat, -1.5 + pW / 2, pY, -2.0);
 
-  // Thin crisp perimeter beacon edge
-  const pW = 23.8;
-  const pD = 18.4;
-  const pY = 0.15;
-  addBox(pW, 0.022, 0.08, perimeterMat, 0, pY, -0.6 + pD / 2, false, false);
-  addBox(pW, 0.022, 0.08, perimeterMat, 0, pY, -0.6 - pD / 2, false, false);
-  addBox(0.08, 0.022, pD, perimeterMat, -pW / 2, pY, -0.6, false, false);
-  addBox(0.08, 0.022, pD, perimeterMat, pW / 2, pY, -0.6, false, false);
-
-  // Stepped travertine arrival causeway with dark riser shadow reveals
-  addSlab(4.8, 5.4, 0.14, travertineMat, -1.2, 0.17, 5.6, 0.18);
-  addSlab(5.2, 1.8, 0.11, travertineMat, -1.2, 0.11, 8.9, 0.16);
-  addSlab(5.6, 1.4, 0.08, concreteMat, -1.2, 0.05, 10.2, 0.14);
-
-  // === BASALT REFLECTING POOL (positioned cleanly EAST of portico columns, x in [2.2, 7.6]) ===
-  addSlab(5.4, 3.8, 0.24, darkMetalMat, 4.9, 0.2, 3.4, 0.28);
-  const waterMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(4.85, 3.25)), poolWaterMat);
+  // Reflecting Pool animated water surface inside Blender basalt/travertine coping at (5.2, 4.4)
+  const waterMesh = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(5.22, 3.62)), poolWaterMat);
   waterMesh.rotation.x = -Math.PI / 2;
-  waterMesh.position.set(4.9, 0.33, 3.4);
+  waterMesh.position.set(5.2, 0.71, 4.4);
   campus.add(waterMesh);
 
-  // === MAIN ACADEMIC PAVILION (EXTERIOR + OPEN INTERIOR ATRIUM) ===
-  const lobbyFloor = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(11.6, 6.4)), terrazzoMat);
-  lobbyFloor.rotation.x = -Math.PI / 2;
-  lobbyFloor.position.set(-1.4, 0.165, -2.9);
-  lobbyFloor.receiveShadow = enableShadows;
-  campus.add(lobbyFloor);
+  // Atrium Kiosk illuminated display screen (aligned to Blender kiosk at (0.95, 1.72, -2.20))
+  const kioskScreen = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(0.48, 0.28)), kioskScreenMat);
+  kioskScreen.position.set(0.95, 1.72, -2.16);
+  kioskScreen.rotation.x = -0.15;
+  campus.add(kioskScreen);
 
-  // Structural rear & flank shear walls (Roman travertine + concrete base reveal)
-  addBox(12.4, 3.25, 0.82, travertineMat, -1.4, 1.74, -6.12, true, true, campus, true);
-  addBox(12.5, 0.24, 0.86, concreteMat, -1.4, 0.24, -6.12, true, true);
-  addBox(0.84, 3.25, 6.8, travertineMat, -7.2, 1.74, -2.9, true, true, campus, true);
-  addBox(0.84, 3.25, 4.9, travertineMat, 4.3, 1.74, -3.9, true, true, campus, true);
-
-  // Curtain-wall glass bays (open central doorway between x=-3.1 and x=+0.7 for Scene 04 fly-through!)
-  addBox(3.6, 3.05, 0.08, glassMat, -4.9, 1.66, 0.22, false, false);
-  addBox(3.4, 3.05, 0.08, glassMat, 2.4, 1.66, 0.22, false, false);
-  // Rhythmic bronze mullions + subtle deep glazing sills
-  for (const mx of [-6.5, -5.3, -4.1, -3.1, 0.7, 1.9, 3.1, 4.1]) {
-    addBox(0.11, 3.1, 0.22, bronzeMat, mx, 1.66, 0.22, true, false);
-  }
-  addBox(3.9, 0.16, 0.26, bronzeMat, -1.2, 2.66, 0.22, true, false);
-  // Upper transom glass above doorway
-  addBox(3.8, 0.48, 0.08, glassMat, -1.2, 2.95, 0.22, false, false);
-
-  // === INTERIOR ATRIUM ARCHITECTURE & FURNISHING ===
-  // Warm quarter-sawn oak acoustic slat feature wall behind reception
-  for (let i = 0; i < 18; i++) {
-    addBox(0.11, 2.92, 0.18, timberMat, -4.9 + i * 0.46, 1.64, -5.62, false, true);
-  }
-  // Sculpted curved oak & travertine reception desk w/ brass toe-kick
-  const deskGroup = new THREE.Group();
-  deskGroup.position.set(-1.3, 0.165, -2.9);
-  const deskBody = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.18, 1.24, 0.92, 32)), timberMat);
-  deskBody.scale.set(1.34, 1, 0.62);
-  deskBody.position.y = 0.46;
-  deskBody.castShadow = enableShadows;
-  deskBody.receiveShadow = enableShadows;
-  deskGroup.add(deskBody);
-  const deskBaseTrim = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.22, 1.26, 0.1, 32)), bronzeMat);
-  deskBaseTrim.scale.set(1.34, 1, 0.62);
-  deskBaseTrim.position.y = 0.05;
-  deskGroup.add(deskBaseTrim);
-  const deskTop = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(1.24, 1.24, 0.09, 32)), travertineMat);
-  deskTop.scale.set(1.36, 1, 0.64);
-  deskTop.position.y = 0.96;
-  deskTop.castShadow = enableShadows;
-  deskGroup.add(deskTop);
-  campus.add(deskGroup);
-
-  // Floating cantilevered oak mezzanine staircase + glass balustrade & bronze handrail
-  for (let s = 0; s < 10; s++) {
-    addBox(1.42, 0.1, 0.34, timberMat, -5.2, 0.38 + s * 0.28, -1.6 - s * 0.36, true, true);
-  }
-  addBox(0.05, 1.0, 3.8, glassMat, -4.45, 2.1, -3.2, false, false);
-  const stairRail = addBox(0.06, 0.05, 4.1, bronzeMat, -4.45, 2.6, -3.2, false, false);
-  stairRail.rotation.x = 0.56;
-
-  // Student check-in kiosk plinth inside atrium
-  addBox(0.42, 1.18, 0.36, darkMetalMat, 0.85, 0.74, -2.1, true, true);
-  addBox(0.56, 0.36, 0.05, darkMetalMat, 0.85, 1.38, -2.02, true, false);
-  const kioskScreen = addBox(0.48, 0.28, 0.06, kioskScreenMat, 0.85, 1.38, -2.0, false, false);
-  kioskScreen.rotation.x = -0.35;
-
-  // Turned warm pendant luminaires inside atrium
+  // Turned warm pendant luminaires hanging inside double-height atrium
   const shadePoints = [
     new THREE.Vector2(0.02, 0.34),
     new THREE.Vector2(0.08, 0.28),
@@ -514,11 +405,11 @@ export function buildCampusSet(
   ];
   const shadeGeo = trackGeo(new THREE.LatheGeometry(shadePoints, 20));
   for (const [px, pz, py] of [
-    [-2.4, -1.8, 2.65],
-    [0.1, -1.8, 2.65],
-    [-1.2, -3.6, 2.48],
+    [-2.8, -2.0, 2.95],
+    [-0.1, -2.0, 2.95],
+    [-1.6, -4.0, 2.75],
   ] as [number, number, number][]) {
-    addBox(0.025, 0.72, 0.025, bronzeMat, px, py + 0.45, pz, false, false);
+    addStrip(0.024, 0.85, 0.024, bronzeMat, px, py + 0.52, pz);
     const shade = new THREE.Mesh(shadeGeo, darkMetalMat);
     shade.position.set(px, py, pz);
     campus.add(shade);
@@ -527,9 +418,52 @@ export function buildCampusSet(
     campus.add(bulb);
   }
 
-  // Soft volumetric GLSL skylight shafts
+  // Entrance Monument Signage Plaque (aligned to Blender monolith at (-7.4, 1.48, 12.11))
+  const plaqueFace = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(1.78, 0.72)), signageMat);
+  plaqueFace.position.set(-7.4, 1.48, 12.12);
+  campus.add(plaqueFace);
+
+  // Campanile Clock Dials (aligned to Blender tower at (6.3, 7.92, -2.8))
+  const towerX = 6.3;
+  const towerZ = -2.8;
+  const frontDial = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.62, 36)), clockMat);
+  frontDial.position.set(towerX, 7.92, towerZ + 1.30);
+  campus.add(frontDial);
+  const sideDial = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.62, 36)), clockMat);
+  sideDial.rotation.y = Math.PI / 2;
+  sideDial.position.set(towerX + 1.30, 7.92, towerZ);
+  campus.add(sideDial);
+
+  // Campanile Live Network Attestation Beacon Lantern (inside Blender astrolabe rings!)
+  const beaconCore = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.62, 1)), beaconCoreMat);
+  beaconCore.position.set(towerX, 9.84, towerZ);
+  campus.add(beaconCore);
+  const beaconRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.95, 1.14, 48)), beaconRingMat);
+  beaconRing.rotation.x = -Math.PI / 2;
+  beaconRing.position.set(towerX, 9.84, towerZ);
+  campus.add(beaconRing);
+
+  // Localized architectural lighting
+  const beaconPointLight = new THREE.PointLight(0x10b981, 2.2, 22);
+  beaconPointLight.position.set(towerX, 9.84, towerZ);
+  scene.add(beaconPointLight);
+
+  const atriumGlowLight = new THREE.PointLight(0xffd08f, 2.0, 18);
+  atriumGlowLight.position.set(-1.6, 3.0, -2.2);
+  scene.add(atriumGlowLight);
+
+  // Restrained volumetric GLSL shafts (atrium daylight + tower halo)
   const shaftMaterials: THREE.ShaderMaterial[] = [];
-  const makeShaft = (x: number, y: number, z: number, rTop: number, rBot: number, h: number, color = 0xffe4b8, rotZ = 0.24) => {
+  const makeShaft = (
+    x: number,
+    y: number,
+    z: number,
+    rTop: number,
+    rBot: number,
+    h: number,
+    color = 0xffe4b8,
+    rotZ = 0.24
+  ) => {
     const mat = trackMat(createLightShaftMaterial(color));
     shaftMaterials.push(mat);
     const mesh = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rTop, rBot, h, 20, 1, true)), mat);
@@ -537,150 +471,12 @@ export function buildCampusSet(
     mesh.rotation.z = rotZ;
     campus.add(mesh);
   };
-  makeShaft(-1.8, 2.0, -2.8, 0.85, 2.2, 4.2, 0xffe4b8, 0.28);
-  makeShaft(6.2, 7.6, -2.6, 0.75, 2.8, 4.6, 0x62e5b4, 0.0);
+  makeShaft(-1.9, 2.2, -3.0, 0.85, 2.2, 4.2, 0xffe4b8, 0.26);
+  makeShaft(towerX, 8.6, towerZ, 0.72, 2.6, 4.6, 0x62e5b4, 0.0);
 
-  // Entrance portico canopy + bronze fascia + warm linear soffit cove strip
-  addSlab(5.3, 3.25, 0.34, darkMetalMat, -1.2, 3.22, 1.55, 0.24, true);
-  addSlab(5.42, 3.37, 0.09, bronzeMat, -1.2, 3.39, 1.55, 0.24);
-  addBox(4.3, 0.04, 0.14, coveLightMat, -1.2, 3.04, 2.7, false, false);
-
-  // Placeholder portico columns (automatically replaced cleanly by Blender fluted GLB columns!)
-  const fallbackPropsGroup = new THREE.Group();
-  campus.add(fallbackPropsGroup);
-  for (const cx of [-3.4, 1.0]) {
-    const col = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.11, 0.13, 3.08, 16)), bronzeMat);
-    col.position.set(cx, 1.65, 2.75);
-    col.castShadow = enableShadows;
-    fallbackPropsGroup.add(col);
-  }
-
-  // Beveled mid-level slab + warm linear underside soffit strip
-  addSlab(14.0, 8.0, 0.46, travertineMat, -1.3, 3.44, -2.8, 0.3, true);
-  addBox(12.6, 0.04, 0.12, coveLightMat, -1.3, 3.19, 0.96, false, false);
-
-  // Upper gallery cantilevered level
-  addBox(10.8, 2.48, 5.2, glassMat, -1.8, 4.86, -3.3, false, false);
-  addBox(12.4, 2.58, 0.72, travertineMat, -1.8, 4.9, -5.85, true, true, campus, true);
-  addBox(2.4, 2.58, 5.9, travertineMat, -7.2, 4.9, -3.3, true, true, campus, true);
-
-  // Instanced vertical cedar brise-soleil louvers
-  const louverGeo = trackGeo(new THREE.BoxGeometry(0.13, 2.44, 0.46));
-  const louverCount = 17;
-  const louverInst = new THREE.InstancedMesh(louverGeo, timberMat, louverCount);
-  louverInst.castShadow = enableShadows;
-  louverInst.receiveShadow = enableShadows;
-  for (let i = 0; i < louverCount; i++) {
-    dummy.position.set(-5.7 + i * 0.59, 4.86, -0.42);
-    dummy.rotation.set(0, Math.sin(i * 0.25) * 0.14, 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    louverInst.setMatrixAt(i, dummy.matrix);
-  }
-  louverInst.instanceMatrix.needsUpdate = true;
-  campus.add(louverInst);
-
-  // Beveled cantilevered roof cornice + dark bronze fascia + recessed cove strip + skylight lantern
-  addSlab(15.2, 8.8, 0.54, travertineMat, -1.5, 6.32, -2.9, 0.36, true);
-  addSlab(15.32, 8.92, 0.15, darkMetalMat, -1.5, 6.64, -2.9, 0.36);
-  addBox(13.6, 0.04, 0.12, coveLightMat, -1.5, 6.04, 1.15, false, false);
-  addSlab(5.8, 3.1, 0.66, darkMetalMat, -2.0, 6.96, -3.2, 0.22);
-  addBox(5.2, 0.46, 2.5, glassMat, -2.0, 6.98, -3.2, false, false);
-
-  // === WEST COLONNADE WING WITH ARCHED OPENINGS ===
-  addBox(4.3, 2.68, 7.8, travertineMat, -8.5, 1.46, 1.8, true, true, campus, true);
-  addSlab(5.2, 8.5, 0.4, plinthStoneMat, -8.5, 2.98, 1.8, 0.25, true);
-  const archWallShape = new THREE.Shape();
-  archWallShape.moveTo(-3.9, 0);
-  archWallShape.lineTo(3.9, 0);
-  archWallShape.lineTo(3.9, 2.75);
-  archWallShape.lineTo(-3.9, 2.75);
-  archWallShape.closePath();
-  for (const ax of [-2.4, 0, 2.4]) {
-    const hole = new THREE.Path();
-    hole.moveTo(ax - 0.72, 0);
-    hole.lineTo(ax - 0.72, 1.55);
-    hole.absarc(ax, 1.55, 0.72, Math.PI, 0, true);
-    hole.lineTo(ax + 0.72, 0);
-    hole.closePath();
-    archWallShape.holes.push(hole);
-  }
-  const archGeo = trackGeo(
-    new THREE.ExtrudeGeometry(archWallShape, {
-      depth: 0.44,
-      bevelEnabled: true,
-      bevelSize: 0.04,
-      bevelThickness: 0.04,
-      bevelSegments: 2,
-    })
-  );
-  archGeo.rotateY(Math.PI / 2);
-  const archScreen = new THREE.Mesh(archGeo, travertineMat);
-  archScreen.position.set(-6.15, 0.14, 1.8);
-  archScreen.castShadow = enableShadows;
-  archScreen.receiveShadow = enableShadows;
-  campus.add(archScreen);
-
-  // === EAST ACADEMIC ANNEX WING & NORTH CLOISTER WALL (completes quadrangle!) ===
-  addBox(3.4, 2.95, 6.2, travertineMat, 9.6, 1.62, -2.6, true, true, campus, true);
-  addSlab(4.1, 6.9, 0.34, plinthStoneMat, 9.6, 3.22, -2.6, 0.22);
-  addBox(0.1, 2.2, 4.6, glassMat, 7.9, 1.56, -2.6, false, false);
-  for (const gz of [-4.2, -3.1, -2.0, -0.9]) {
-    addBox(0.16, 2.25, 0.11, bronzeMat, 7.88, 1.56, gz, true, false);
-  }
-  // Low North cloister garden wall tying main pavilion to East wing
-  addBox(16.0, 1.35, 0.48, concreteMat, 0.4, 0.82, -9.2, true, true);
-  addBox(16.2, 0.1, 0.6, travertineMat, 0.4, 1.52, -9.2, true, true);
-
-  // === CAMPANILE CLOCK & NETWORK BEACON TOWER ===
-  const towerX = 6.2;
-  const towerZ = -2.6;
-  addSlab(3.3, 3.3, 0.74, darkMetalMat, towerX, 0.46, towerZ, 0.26, true);
-  addBox(2.22, 6.28, 2.22, travertineMat, towerX, 3.92, towerZ, true, true, campus, true);
-  for (const dx of [-1.1, 1.1]) {
-    for (const dz of [-1.1, 1.1]) {
-      addBox(0.13, 6.32, 0.13, bronzeMat, towerX + dx, 3.92, towerZ + dz, true, false);
-    }
-  }
-  addSlab(2.42, 2.42, 1.4, bronzeMat, towerX, 6.9, towerZ, 0.14);
-  const frontDial = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.6, 36)), clockMat);
-  frontDial.position.set(towerX, 6.9, towerZ + 1.22);
-  campus.add(frontDial);
-  const sideDial = new THREE.Mesh(trackGeo(new THREE.CircleGeometry(0.6, 36)), clockMat);
-  sideDial.rotation.y = Math.PI / 2;
-  sideDial.position.set(towerX + 1.22, 6.9, towerZ);
-  campus.add(sideDial);
-
-  addSlab(2.6, 2.6, 0.24, darkMetalMat, towerX, 7.72, towerZ, 0.2);
-  for (const dx of [-0.98, 0.98]) {
-    for (const dz of [-0.98, 0.98]) {
-      addBox(0.17, 1.78, 0.17, bronzeMat, towerX + dx, 8.68, towerZ + dz, true, false);
-    }
-  }
-  const beaconCore = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.64, 1)), beaconCoreMat);
-  beaconCore.position.set(towerX, 8.68, towerZ);
-  campus.add(beaconCore);
-  const beaconRing = new THREE.Mesh(trackGeo(new THREE.RingGeometry(0.95, 1.14, 48)), beaconRingMat);
-  beaconRing.rotation.x = -Math.PI / 2;
-  beaconRing.position.set(towerX, 8.68, towerZ);
-  campus.add(beaconRing);
-
-  addSlab(2.76, 2.76, 0.26, darkMetalMat, towerX, 9.68, towerZ, 0.22);
-  const spirePts = [
-    new THREE.Vector2(0.0, 2.25),
-    new THREE.Vector2(0.06, 1.4),
-    new THREE.Vector2(0.14, 0.8),
-    new THREE.Vector2(0.55, 0.25),
-    new THREE.Vector2(0.96, 0.0),
-  ];
-  const spire = new THREE.Mesh(trackGeo(new THREE.LatheGeometry(spirePts, 20)), bronzeMat);
-  spire.position.set(towerX, 9.8, towerZ);
-  spire.castShadow = enableShadows;
-  campus.add(spire);
-
-  // === SCENE 05: 3D ATTENDANCE PULSE SCULPTURE ===
+  // === SCENE 05: 3D ATTENDANCE PULSE SCULPTURE (over Reflecting Pool at 5.2, 4.4) ===
   const attendanceGroup = new THREE.Group();
-  attendanceGroup.position.set(4.9, 0.36, 3.4);
+  attendanceGroup.position.set(5.2, 0.76, 4.4);
   campus.add(attendanceGroup);
 
   const attendanceRings: THREE.Mesh[] = [];
@@ -705,56 +501,54 @@ export function buildCampusSet(
   const attendanceBars: BuiltCampusSet['attendanceBars'] = [];
   const barGeo = trackGeo(new THREE.BoxGeometry(0.11, 1, 0.11));
   const barPresentMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x0d7a55, emissiveIntensity: 0.26, roughness: 0.3 })
+    new THREE.MeshStandardMaterial({ color: 0x10b981, emissive: 0x0d7a55, emissiveIntensity: 0.25, roughness: 0.3 })
   );
   const barLateMat = trackMat(
-    new THREE.MeshStandardMaterial({ color: 0xd6b07a, emissive: 0x9e703a, emissiveIntensity: 0.26, roughness: 0.3 })
+    new THREE.MeshStandardMaterial({ color: 0xd6b07a, emissive: 0x9e703a, emissiveIntensity: 0.25, roughness: 0.3 })
   );
-  const barCount = 28;
-  for (let i = 0; i < barCount; i++) {
-    const angle = (i / barCount) * Math.PI * 2;
+  for (let i = 0; i < 28; i++) {
+    const angle = (i / 28) * Math.PI * 2;
     const isLate = i % 7 === 0 || i === 18;
     const baseH = 0.55 + Math.abs(Math.sin(i * 0.65)) * 1.45;
     const m = new THREE.Mesh(barGeo, isLate ? barLateMat : barPresentMat);
-    const radius = 1.45;
-    m.position.set(Math.cos(angle) * radius, 0.05, Math.sin(angle) * radius);
+    m.position.set(Math.cos(angle) * 1.45, 0.05, Math.sin(angle) * 1.45);
     attendanceGroup.add(m);
     attendanceBars.push({ mesh: m, baseH, phase: i * 0.35, isLate });
   }
 
-  // === SCENE 06: 3D SHA-256 HASH-CHAIN LEDGER SCULPTURE ===
+  // === SCENE 06: 3D SHA-256 HASH-CHAIN LEDGER CONDUIT ===
   const hashChainGroup = new THREE.Group();
   campus.add(hashChainGroup);
   const hashCoords: [number, number, number][] = [
-    [3.8, 3.0, 1.4],
-    [5.8, 4.1, 1.1],
-    [7.8, 5.2, 0.1],
-    [8.2, 6.4, -1.8],
-    [7.0, 7.6, -3.2],
+    [4.1, 3.3, 1.8],
+    [6.1, 4.4, 1.2],
+    [8.2, 5.6, 0.0],
+    [8.5, 6.9, -2.0],
+    [7.2, 8.2, -3.4],
   ];
   const hashCurve = new THREE.CatmullRomCurve3(hashCoords.map((p) => new THREE.Vector3(...p)));
   const hashConduitMat = trackMat(
     new THREE.MeshStandardMaterial({
       color: 0xd6b07a,
       emissive: 0xd6b07a,
-      emissiveIntensity: 0.72,
+      emissiveIntensity: 0.65,
       roughness: 0.24,
       transparent: true,
       opacity: 0.0,
     })
   );
-  const hashTube = new THREE.Mesh(trackGeo(new THREE.TubeGeometry(hashCurve, 48, 0.05, 10, false)), hashConduitMat);
-  hashChainGroup.add(hashTube);
-
+  hashChainGroup.add(
+    new THREE.Mesh(trackGeo(new THREE.TubeGeometry(hashCurve, 48, 0.05, 10, false)), hashConduitMat)
+  );
   const hashBlocks: THREE.Mesh[] = [];
-  const blockGeo = trackGeo(createBeveledSlab(0.86, 0.86, 0.42, 0.12, 0.05));
+  const blockGeo = trackGeo(new THREE.BoxGeometry(0.78, 0.38, 0.78));
   for (let i = 0; i < hashCoords.length; i++) {
     const [bx, by, bz] = hashCoords[i]!;
     const bMat = trackMat(
       new THREE.MeshPhysicalMaterial({
         color: i === 4 ? 0x10b981 : 0x1a3e3c,
         emissive: i === 4 ? 0x10b981 : 0xd6b07a,
-        emissiveIntensity: i === 4 ? 0.55 : 0.18,
+        emissiveIntensity: i === 4 ? 0.5 : 0.16,
         roughness: 0.16,
         metalness: 0.42,
         transparent: true,
@@ -772,71 +566,9 @@ export function buildCampusSet(
   );
   hashChainGroup.add(hashPacket);
 
-  // === FALLBACK PROCEDURAL TREES (swapped cleanly once Blender GLB finishes loading!) ===
+  // === LOAD BLENDER 5.3.1 MASTER ARCHITECTURAL GLB ===
   const treeGroups: THREE.Group[] = [];
-  const addFallbackTree = (x: number, z: number, scale = 1) => {
-    const g = new THREE.Group();
-    g.position.set(x, 0.14, z);
-    const trunk = new THREE.Mesh(
-      trackGeo(new THREE.CylinderGeometry(0.1 * scale, 0.17 * scale, 1.68 * scale, 9)),
-      trunkMat
-    );
-    trunk.position.y = 0.84 * scale;
-    trunk.castShadow = enableShadows;
-    g.add(trunk);
-
-    const canopy1 = new THREE.Mesh(trackGeo(new THREE.IcosahedronGeometry(1.12 * scale, 1)), foliageDarkMat);
-    canopy1.scale.set(1.08, 0.68, 1.0);
-    canopy1.position.set(0, 1.98 * scale, 0);
-    canopy1.castShadow = enableShadows;
-    g.add(canopy1);
-
-    const canopy2 = new THREE.Mesh(trackGeo(new THREE.IcosahedronGeometry(0.75 * scale, 1)), foliageLightMat);
-    canopy2.scale.set(1.0, 0.72, 1.0);
-    canopy2.position.set(0.45 * scale, 2.42 * scale, 0.28 * scale);
-    canopy2.castShadow = enableShadows;
-    g.add(canopy2);
-
-    fallbackPropsGroup.add(g);
-    treeGroups.push(g);
-  };
-  for (const [tx, tz, sc] of [
-    [-9.4, -6.4, 1.22],
-    [-5.5, 7.2, 0.96],
-    [9.6, 3.2, 1.15],
-    [9.4, -6.6, 1.28],
-    [-10.8, 6.6, 0.9],
-  ] as [number, number, number][]) {
-    addFallbackTree(tx, tz, sc);
-  }
-
-  // Sculpted boxwood hedges & turned bollards (all on dry plaza)
-  addSlab(3.6, 0.9, 0.56, hedgeMat, -4.6, 0.42, 4.1, 0.2);
-  addSlab(4.6, 0.82, 0.52, hedgeMat, 4.9, 0.4, 6.1, 0.2);
-
-  const bollardBaseGeo = trackGeo(new THREE.CylinderGeometry(0.085, 0.1, 0.68, 14));
-  for (const [bx, bz] of [
-    [-3.9, 7.6],
-    [1.5, 7.6],
-    [-3.9, 4.0],
-    [1.5, 4.0],
-    [8.2, 4.8],
-    [-3.9, 10.0],
-    [1.5, 10.0],
-  ] as [number, number][]) {
-    const body = new THREE.Mesh(bollardBaseGeo, darkMetalMat);
-    body.position.set(bx, 0.48, bz);
-    body.castShadow = enableShadows;
-    campus.add(body);
-    const lens = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(0.072, 0.072, 0.13, 14)), bollardGlowMat);
-    lens.position.set(bx, 0.84, bz);
-    campus.add(lens);
-  }
-
-  // === ASYNCHRONOUS BLENDER 5.3 GLB HERO DETAIL KIT ===
-  // Loads fluted portico columns, slatted benches, turned limestone planters, bronze astrolabe rings & branching trees!
   const glbLoader = new GLTFLoader();
-  let glbRoot: THREE.Object3D | null = null;
   glbLoader.load(
     '/models/campus-hero-details.glb',
     (gltf) => {
@@ -850,39 +582,54 @@ export function buildCampusSet(
         });
         return;
       }
-      glbRoot = gltf.scene;
-      glbRoot.traverse((obj) => {
+      const root = gltf.scene;
+      root.traverse((obj) => {
         if (obj instanceof THREE.Mesh) {
-          obj.castShadow = enableShadows;
+          obj.castShadow = enableShadows && !obj.name.includes('Grass') && !obj.name.includes('Asphalt') && !obj.name.includes('Paint');
           obj.receiveShadow = enableShadows;
-          // Track GLB geometries/materials for clean GPU disposal
           if (obj.geometry) disposables.push(obj.geometry);
-          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-          for (const m of mats) {
-            if (m) disposables.push(m);
+          const origMat = Array.isArray(obj.material) ? obj.material[0] : obj.material;
+          if (origMat && origMat.name && materialUpgradeMap[origMat.name]) {
+            obj.material = materialUpgradeMap[origMat.name]!;
+            origMat.dispose();
+          } else if (origMat) {
+            // Preserve metallic studio car finishes with clearcoat shine
+            if (origMat instanceof THREE.MeshStandardMaterial && origMat.name.startsWith('CP_Car')) {
+              const carPhys = trackMat(
+                new THREE.MeshPhysicalMaterial({
+                  color: origMat.color.clone(),
+                  roughness: 0.24,
+                  metalness: 0.65,
+                  clearcoat: 1.0,
+                  clearcoatRoughness: 0.08,
+                })
+              );
+              obj.material = carPhys;
+              origMat.dispose();
+            } else {
+              disposables.push(origMat);
+            }
           }
         }
       });
-      campus.add(glbRoot);
-      // Swap out basic fallback cylinders & trees smoothly
-      fallbackPropsGroup.visible = false;
+      campus.add(root);
     },
     undefined,
     () => {
-      // Keep procedural fallback gracefully if GLB is unavailable
+      // Keep scene graceful if GLB fails to load
     }
   );
 
   // === RESTRAINED ATMOSPHERIC DUST / POLLEN MOTES ===
-  const moteCount = highQuality ? 110 : 50;
+  const moteCount = highQuality ? 96 : 44;
   const motePos = new Float32Array(moteCount * 3);
   const moteScale = new Float32Array(moteCount);
   const motePhase = new Float32Array(moteCount);
   for (let i = 0; i < moteCount; i++) {
-    motePos[i * 3] = (Math.random() - 0.5) * 28;
-    motePos[i * 3 + 1] = 0.8 + Math.random() * 11;
-    motePos[i * 3 + 2] = (Math.random() - 0.5) * 22;
-    moteScale[i] = 0.35 + Math.random() * 0.9;
+    motePos[i * 3] = (Math.random() - 0.5) * 48 + 6;
+    motePos[i * 3 + 1] = 1.0 + Math.random() * 12;
+    motePos[i * 3 + 2] = (Math.random() - 0.5) * 32 + 2;
+    moteScale[i] = 0.35 + Math.random() * 0.8;
     motePhase[i] = Math.random() * Math.PI * 2;
   }
   const moteGeo = trackGeo(new THREE.BufferGeometry());
@@ -890,24 +637,67 @@ export function buildCampusSet(
   moteGeo.setAttribute('aScale', new THREE.BufferAttribute(moteScale, 1));
   moteGeo.setAttribute('aPhase', new THREE.BufferAttribute(motePhase, 1));
   const motesMat = trackMat(createAtmosphereMotesMaterial(0xffe8c2));
-  const motes = new THREE.Points(moteGeo, motesMat);
-  scene.add(motes);
+  scene.add(new THREE.Points(moteGeo, motesMat));
 
-  // === INVISIBLE RAYCAST HOTSPOT PROXIES ===
+  // === INTERACTIVE RAYCAST HOTSPOT PROXIES & ZONE HIGHLIGHTS ===
+  // Aligned strictly to the separated Blender architecture & parking lot!
   const interactiveMeshes: THREE.Mesh[] = [];
+  const zoneHighlights = new Map<string, THREE.MeshBasicMaterial>();
   const proxyMat = trackMat(new THREE.MeshBasicMaterial({ visible: false }));
-  const addHotspot = (id: string, w: number, h: number, d: number, x: number, y: number, z: number) => {
+  const addHotspot = (
+    id: string,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    highlightY = 0.46
+  ) => {
     const m = new THREE.Mesh(trackGeo(new THREE.BoxGeometry(w, h, d)), proxyMat);
     m.position.set(x, y, z);
     m.userData.hotspotId = id;
     campus.add(m);
     interactiveMeshes.push(m);
+
+    const ringMat = trackMat(
+      new THREE.MeshBasicMaterial({
+        color: 0xd6b07a,
+        transparent: true,
+        opacity: 0.0,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      })
+    );
+    const pad = 0.55;
+    const hw = w / 2 + pad;
+    const hd = d / 2 + pad;
+    const borderThick = 0.18;
+    const frame = new THREE.Group();
+    frame.position.set(x, highlightY, z);
+    const north = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(hw * 2, borderThick)), ringMat);
+    north.rotation.x = -Math.PI / 2;
+    north.position.z = -hd;
+    const south = north.clone();
+    south.position.z = hd;
+    const west = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(borderThick, hd * 2)), ringMat);
+    west.rotation.x = -Math.PI / 2;
+    west.position.x = -hw;
+    const east = west.clone();
+    east.position.x = hw;
+    frame.add(north, south, west, east);
+    campus.add(frame);
+    zoneHighlights.set(id, ringMat);
   };
-  addHotspot('portico', 5.4, 3.6, 3.4, -1.2, 1.8, 1.6);
-  addHotspot('colonnade', 4.8, 3.2, 8.2, -7.8, 1.6, 1.8);
-  addHotspot('atrium', 11.5, 3.2, 6.2, -1.4, 1.6, -2.9);
-  addHotspot('pool', 5.4, 2.4, 3.8, 4.9, 1.2, 3.4);
-  addHotspot('tower', 3.4, 11.2, 3.4, towerX, 5.6, towerZ);
+
+  addHotspot('portico', 6.4, 4.0, 4.2, -1.2, 2.2, 2.0, 0.46);
+  addHotspot('colonnade', 5.0, 3.6, 8.8, -10.0, 2.0, 1.8, 0.46);
+  addHotspot('atrium', 13.0, 7.2, 7.6, -1.9, 3.8, -3.2, 0.46);
+  addHotspot('east_wing', 4.4, 3.8, 7.4, 9.4, 2.0, -2.8, 0.46);
+  addHotspot('pool', 5.9, 2.2, 4.3, 5.2, 1.4, 4.4, 0.75);
+  addHotspot('tower', 3.6, 13.0, 3.6, towerX, 6.5, towerZ, 0.46);
+  // Dedicated separate outdoor Parking Lot — ZERO overlap with building!
+  addHotspot('parking', 18.2, 2.2, 20.2, 26.5, 1.1, 5.0, 0.05);
 
   return {
     textures,
@@ -942,6 +732,7 @@ export function buildCampusSet(
     hashConduitMat,
     kioskScreenMat,
     interactiveMeshes,
+    zoneHighlights,
     dispose: () => {
       disposed = true;
       for (const item of disposables) item.dispose();

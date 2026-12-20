@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import type { AuthenticationResponseJSON } from '@simplewebauthn/server';
 import { requireApiAuth } from '@/lib/auth';
 import { markStudentAttendance } from '@/lib/attendance/service';
 import { handleApiError, parseJsonBody } from '@/lib/http';
@@ -21,8 +20,10 @@ export async function POST(req: NextRequest) {
 
     const parsed = await parseJsonBody<{
       idempotencyKey?: string;
-      webauthnAssertion?: AuthenticationResponseJSON;
-    }>(req, 64 * 1024);
+      biometricTransactionId?: string;
+      faceTransactionId?: string;
+      fingerprintTransactionId?: string;
+    }>(req, 32 * 1024);
     if (!parsed.ok) return parsed.response;
 
     const idempotencyKey =
@@ -34,17 +35,17 @@ export async function POST(req: NextRequest) {
     // Client IP is resolved strictly server-side; any IP in body is ignored
     const clientIp = resolveTrustedClientIp(req);
     const gatewayToken = req.headers.get('x-school-gateway-attestation');
-    const webauthnAssertion =
-      parsed.data.webauthnAssertion && typeof parsed.data.webauthnAssertion === 'object'
-        ? parsed.data.webauthnAssertion
-        : null;
+    const cleanId = (val: unknown) =>
+      typeof val === 'string' && val.trim().length > 0 ? val.trim().slice(0, 128) : null;
 
     const result = await markStudentAttendance({
       userId: guard.user.id,
       clientIp,
       gatewayToken,
       idempotencyKey,
-      webauthnAssertion,
+      biometricTransactionId: cleanId(parsed.data.biometricTransactionId),
+      faceTransactionId: cleanId(parsed.data.faceTransactionId),
+      fingerprintTransactionId: cleanId(parsed.data.fingerprintTransactionId),
     });
 
     return NextResponse.json(result.body, { status: result.httpStatus });

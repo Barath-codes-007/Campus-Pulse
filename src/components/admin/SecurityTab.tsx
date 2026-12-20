@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/Button';
 import { Card, CardHeader } from '@/components/ui/Card';
 import { Modal } from '@/components/ui/Modal';
 import { useToast } from '@/components/ui/Toast';
-import { StudentVerificationSection } from './StudentVerificationSection';
+import { BiometricVerificationSection } from './BiometricVerificationSection';
 
 interface SecurityPayload {
   auditLogs: {
@@ -109,7 +109,7 @@ export function SecurityTab({ mfaEnabled, onRefreshAuth }: { mfaEnabled: boolean
             Security &amp; Authentication
           </h2>
           <p className="text-sm text-fg-muted">
-            Tamper-resistant SHA-256 hash-chained audit trail, staff TOTP MFA, and student WebAuthn verification policies
+            Tamper-resistant SHA-256 hash-chained audit trail, staff TOTP MFA, and provider-backed biometric verification policies
           </p>
         </div>
         <Button
@@ -151,12 +151,12 @@ export function SecurityTab({ mfaEnabled, onRefreshAuth }: { mfaEnabled: boolean
               : 'text-fg-muted hover:text-fg-primary'
           }`}
         >
-          <Fingerprint className="h-3.5 w-3.5" /> Student Verification
+          <Fingerprint className="h-3.5 w-3.5" /> Biometric Verification
         </button>
       </div>
 
       {subTab === 'student_verification' ? (
-        <StudentVerificationSection />
+        <BiometricVerificationSection />
       ) : (
         data && (
         <>

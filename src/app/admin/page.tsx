@@ -10,6 +10,7 @@ import {
   CalendarClock,
   Wifi,
   ShieldCheck,
+  ScanFace,
   Settings,
   UserCog,
   LogOut,
@@ -28,6 +29,7 @@ import { ReportsTab } from '@/components/admin/ReportsTab';
 import { LeavesTab } from '@/components/admin/LeavesTab';
 import { NetworksTab } from '@/components/admin/NetworksTab';
 import { SecurityTab } from '@/components/admin/SecurityTab';
+import { BiometricManagementTab } from '@/components/admin/BiometricManagementTab';
 import { SettingsTab } from '@/components/admin/SettingsTab';
 import { UsersTab } from '@/components/admin/UsersTab';
 
@@ -47,6 +49,7 @@ const NAV_ITEMS = [
   { id: 'reports', label: 'Reports', group: 'Operations', icon: BarChart3, roles: ['SUPER_ADMIN', 'ADMIN', 'TEACHER'] },
   { id: 'leaves', label: 'Leave Requests', group: 'Operations', icon: CalendarClock, roles: ['SUPER_ADMIN', 'ADMIN', 'TEACHER'] },
   { id: 'networks', label: 'Campus Networks', group: 'Governance', icon: Wifi, roles: ['SUPER_ADMIN', 'ADMIN'] },
+  { id: 'biometrics', label: 'Biometric Management', group: 'Governance', icon: ScanFace, roles: ['SUPER_ADMIN', 'ADMIN'] },
   { id: 'security', label: 'Security & Auth', group: 'Governance', icon: ShieldCheck, roles: ['SUPER_ADMIN', 'ADMIN'] },
   { id: 'settings', label: 'System Settings', group: 'Governance', icon: Settings, roles: ['SUPER_ADMIN', 'ADMIN'] },
   { id: 'users', label: 'Users & Roles', group: 'Governance', icon: UserCog, roles: ['SUPER_ADMIN', 'ADMIN'] },
@@ -228,7 +231,7 @@ export default function AdminPortalPage() {
 
       {/* Main Content */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-border-subtle bg-bg-surface/90 px-4 py-3 backdrop-blur-md sm:px-6">
+        <header className="sticky top-0 z-20 flex items-center justify-between border-b border-border-subtle bg-bg-surface/95 px-4 py-3 backdrop-blur-sm sm:px-6 lg:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
@@ -264,7 +267,7 @@ export default function AdminPortalPage() {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">
+        <main className="mx-auto w-full max-w-[1380px] flex-1 p-4 sm:p-6 lg:p-8">
           {activeTab === 'overview' && <OverviewTab role={user.role} onNavigate={setActiveTab} />}
           {activeTab === 'students' && <StudentsTab role={user.role} />}
           {activeTab === 'classes' && <ClassesTab role={user.role} />}
@@ -272,6 +275,7 @@ export default function AdminPortalPage() {
           {activeTab === 'reports' && <ReportsTab />}
           {activeTab === 'leaves' && <LeavesTab />}
           {activeTab === 'networks' && <NetworksTab role={user.role} />}
+          {activeTab === 'biometrics' && <BiometricManagementTab />}
           {activeTab === 'security' && (
             <SecurityTab mfaEnabled={user.mfaEnabled} onRefreshAuth={checkAuth} />
           )}
